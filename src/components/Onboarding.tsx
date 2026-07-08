@@ -1,5 +1,11 @@
 import { type FormEvent, useState } from "react"
-import { LEVEL_LABELS, type LearnerProfile, type ProficiencyLevel } from "../types"
+import {
+  DEFAULT_DURATION_MONTHS,
+  DURATION_OPTIONS,
+  LEVEL_LABELS,
+  type LearnerProfile,
+  type ProficiencyLevel,
+} from "../types"
 
 const LEVELS = Object.keys(LEVEL_LABELS) as ProficiencyLevel[]
 
@@ -8,6 +14,7 @@ export function Onboarding({ onSubmit }: { onSubmit: (profile: LearnerProfile) =
   const [nativeLanguage, setNativeLanguage] = useState("한국어")
   const [currentLevel, setCurrentLevel] = useState<ProficiencyLevel>("beginner")
   const [dailyMinutes, setDailyMinutes] = useState(60)
+  const [durationMonths, setDurationMonths] = useState(DEFAULT_DURATION_MONTHS)
   const [goal, setGoal] = useState("")
   const [environment, setEnvironment] = useState("")
   const [interests, setInterests] = useState("")
@@ -20,6 +27,7 @@ export function Onboarding({ onSubmit }: { onSubmit: (profile: LearnerProfile) =
       nativeLanguage: nativeLanguage.trim() || "한국어",
       currentLevel,
       dailyMinutes,
+      durationMonths,
       goal: goal.trim() || "일상 회화를 자연스럽게 하기",
       environment: environment.trim() || "특별한 제약 없음",
       interests: interests.trim() || "일반 대화",
@@ -29,9 +37,10 @@ export function Onboarding({ onSubmit }: { onSubmit: (profile: LearnerProfile) =
 
   return (
     <div className="onboarding">
-      <h1>3개월 언어 마스터 설정</h1>
+      <h1>{durationMonths}개월 언어 마스터 설정</h1>
       <p className="subtitle">
-        현재 실력, 학습 가능 시간, 목표, 환경을 알려주시면 AI가 맞춤 3개월 학습 시스템을 설계합니다.
+        현재 실력, 학습 가능 시간, 목표, 환경을 알려주시면 AI가 맞춤 {durationMonths}개월 학습
+        시스템을 설계합니다.
       </p>
       <form onSubmit={handleSubmit} className="onboarding-form">
         <label>
@@ -69,6 +78,19 @@ export function Onboarding({ onSubmit }: { onSubmit: (profile: LearnerProfile) =
             value={dailyMinutes}
             onChange={(e) => setDailyMinutes(Number(e.target.value))}
           />
+        </label>
+        <label>
+          목표 학습 기간
+          <select
+            value={durationMonths}
+            onChange={(e) => setDurationMonths(Number(e.target.value))}
+          >
+            {DURATION_OPTIONS.map((months) => (
+              <option key={months} value={months}>
+                {months}개월
+              </option>
+            ))}
+          </select>
         </label>
         <label>
           학습 목표

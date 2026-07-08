@@ -9,13 +9,16 @@ export function systemPrompt(): string {
 }
 
 export function curriculumPrompt(profile: LearnerProfile): string {
+  const months = profile.durationMonths
+  const milestones = Array.from({ length: months }, (_, i) => `${i + 1}개월`).join("/")
   return `세계적인 언어학자 역할을 맡아주세요.
-제가 ${profile.targetLanguage}를 3개월 안에 자연스럽게 회화할 수 있도록 완전한 학습 시스템을 설계해주세요.
+제가 ${profile.targetLanguage}를 ${months}개월 안에 자연스럽게 회화할 수 있도록 완전한 학습 시스템을 설계해주세요.
 
 [학습자 정보]
 - 모국어: ${profile.nativeLanguage}
 - 현재 실력: ${LEVEL_LABELS[profile.currentLevel]}
 - 하루 학습 가능 시간: ${profile.dailyMinutes}분
+- 목표 학습 기간: ${months}개월
 - 목표: ${profile.goal}
 - 학습 환경: ${profile.environment}
 - 관심사/흥미: ${profile.interests}
@@ -23,7 +26,7 @@ export function curriculumPrompt(profile: LearnerProfile): string {
 먼저 현재 실력, 하루 학습 가능 시간, 목표, 학습 환경을 분석한 뒤, 말하기, 듣기, 어휘, 문법, 읽기, 쓰기,
 발음, 문화 이해까지 모두 포함한 일일 학습 시스템을 만들어주세요.
 반복 훈련, 루틴, 간격 반복 학습(Spaced Repetition), 피드백 시스템도 함께 설계해주세요.
-1개월/2개월/3개월 마일스톤과 주차별 로드맵을 표로 정리해주세요.`
+${milestones} 마일스톤과 주차별 로드맵을 표로 정리해주세요.`
 }
 
 export function dailyTrainingPrompt(profile: LearnerProfile): string {

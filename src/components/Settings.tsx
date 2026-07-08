@@ -1,4 +1,5 @@
 import { type ChangeEvent, useState } from "react"
+import { localDateKey } from "../lib/date"
 import {
   LEVEL_LABELS,
   type LearnerProfile,
@@ -69,7 +70,7 @@ export function Settings({
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.href = url
-    link.download = `self-language-tutor-backup-${new Date().toISOString().slice(0, 10)}.json`
+    link.download = `self-language-tutor-backup-${localDateKey()}.json`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -163,6 +164,7 @@ export function Settings({
             <li>모국어: {profile.nativeLanguage}</li>
             <li>현재 실력: {LEVEL_LABELS[profile.currentLevel]}</li>
             <li>하루 학습 시간: {profile.dailyMinutes}분</li>
+            <li>목표 학습 기간: {profile.durationMonths}개월</li>
             <li>목표: {profile.goal}</li>
             <li>학습 환경: {profile.environment}</li>
             <li>관심사: {profile.interests}</li>

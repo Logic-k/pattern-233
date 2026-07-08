@@ -14,6 +14,7 @@ interface Window {
     store: {
       getAll: () => Promise<Record<string, unknown>>
       set: (key: string, value: unknown) => Promise<boolean>
+      backup: () => Promise<boolean>
     }
     llm: {
       complete: (args: LlmCompleteArgs) => Promise<string>

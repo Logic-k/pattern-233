@@ -1,14 +1,58 @@
-import { type AppData, DEFAULT_APP_DATA } from "../types"
+import {
+  type AppData,
+  CURRENT_SCHEMA_VERSION,
+  DEFAULT_APP_DATA,
+  DEFAULT_DURATION_MONTHS,
+} from "../types"
 
 const LOCAL_KEY = "self-language-tutor:data"
+const LOCAL_BACKUP_KEY = "self-language-tutor:data.pre-migration-backup"
 
-function readLocalFallback(): AppData {
+type RawStore = Partial<AppData> & Record<string, unknown>
+
+/** A store predating schema versioning is treated as version 0. */
+function storedVersion(raw: RawStore): number {
+  return typeof raw.schemaVersion === "number" ? raw.schemaVersion : 0
+}
+
+/** True when the persisted data is older than the current schema. */
+export function needsMigration(raw: RawStore): boolean {
+  return storedVersion(raw) < CURRENT_SCHEMA_VERSION
+}
+
+/**
+ * Bring persisted data up to the current schema without losing fields. New
+ * versions add a `case` that transforms the previous shape; today the only step
+ * is stamping the version onto pre-versioning stores (all fields preserved).
+ */
+export function migrate(raw: RawStore): AppData {
+  const merged = { ...DEFAULT_APP_DATA, ...(raw as Partial<AppData>) }
+  let version = storedVersion(raw)
+  while (version < CURRENT_SCHEMA_VERSION) {
+    switch (version) {
+      case 1:
+        // v1 -> v2: learning duration became configurable; existing plans were
+        // always 3 months, so backfill that onto any existing profile.
+        if (merged.profile && merged.profile.durationMonths == null) {
+          merged.profile = { ...merged.profile, durationMonths: DEFAULT_DURATION_MONTHS }
+        }
+        break
+      default:
+        break
+    }
+    version += 1
+  }
+  merged.schemaVersion = CURRENT_SCHEMA_VERSION
+  return merged
+}
+
+function readLocalRaw(): RawStore {
   const raw = window.localStorage.getItem(LOCAL_KEY)
-  if (!raw) return { ...DEFAULT_APP_DATA }
+  if (!raw) return {}
   try {
-    return { ...DEFAULT_APP_DATA, ...(JSON.parse(raw) as Partial<AppData>) }
+    return JSON.parse(raw) as RawStore
   } catch {
-    return { ...DEFAULT_APP_DATA }
+    return {}
   }
 }
 
@@ -18,10 +62,22 @@ function writeLocalFallback(data: AppData) {
 
 export async function loadAppData(): Promise<AppData> {
   if (window.api) {
-    const stored = await window.api.store.getAll()
-    return { ...DEFAULT_APP_DATA, ...(stored as Partial<AppData>) }
+    const stored = (await window.api.store.getAll()) as RawStore
+    if (needsMigration(stored)) {
+      await window.api.store.backup()
+      const migrated = migrate(stored)
+      await window.api.store.set("schemaVersion", migrated.schemaVersion)
+      return migrated
+    }
+    return migrate(stored)
   }
-  return readLocalFallback()
+  const raw = readLocalRaw()
+  if (needsMigration(raw) && Object.keys(raw).length > 0) {
+    window.localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(raw))
+  }
+  const migrated = migrate(raw)
+  writeLocalFallback(migrated)
+  return migrated
 }
 
 export async function saveField<K extends keyof AppData>(key: K, value: AppData[K]): Promise<void> {
@@ -29,7 +85,7 @@ export async function saveField<K extends keyof AppData>(key: K, value: AppData[
     await window.api.store.set(key, value)
     return
   }
-  const current = readLocalFallback()
+  const current = migrate(readLocalRaw())
   current[key] = value
   writeLocalFallback(current)
 }

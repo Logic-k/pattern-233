@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
-import { completeWithLLM } from "../lib/llm"
+import { localDateKey } from "../lib/date"
+import { parseModelJsonWithRepair } from "../lib/json"
+import { type CompleteOptions, completeWithLLM } from "../lib/llm"
 import {
   curriculumPrompt,
   dailyTrainingPrompt,
@@ -24,8 +26,26 @@ import {
   type VocabWord,
 } from "../types"
 
-function todayKey(): string {
-  return new Date().toISOString().slice(0, 10)
+/**
+ * Complete a prompt that must return JSON, tolerating fenced/prefixed output
+ * and retrying once with a JSON-only reminder if the first response is invalid.
+ */
+async function completeJson<T>(options: CompleteOptions): Promise<T> {
+  const raw = await completeWithLLM(options)
+  return parseModelJsonWithRepair<T>(raw, () =>
+    completeWithLLM({
+      ...options,
+      messages: [
+        ...options.messages,
+        { role: "assistant", content: raw },
+        {
+          role: "user",
+          content:
+            "직전 응답이 유효한 JSON이 아닙니다. 설명, 마크다운, 코드블록 없이 순수 JSON만 다시 출력하세요.",
+        },
+      ],
+    }),
+  )
 }
 
 export function useAppData() {
@@ -85,25 +105,25 @@ export function useAppData() {
 
   const generateGrammar = useCallback(async () => {
     if (!data.profile) throw new Error("먼저 온보딩에서 프로필을 입력해주세요.")
-    const raw = await completeWithLLM({
+    const parsed = await completeJson<
+      {
+        title: string
+        explanation: string
+        examples: string[]
+        exercises: {
+          type: "multiple-choice" | "fill-blank"
+          prompt: string
+          options?: string[]
+          answer: string
+          explanation?: string
+        }[]
+      }[]
+    >({
       ...activeProvider(),
       system: systemPrompt(),
       messages: [{ role: "user", content: grammarPrompt(data.profile) }],
       maxTokens: 3000,
     })
-    const jsonText = raw.slice(raw.indexOf("["), raw.lastIndexOf("]") + 1)
-    const parsed = JSON.parse(jsonText) as {
-      title: string
-      explanation: string
-      examples: string[]
-      exercises: {
-        type: "multiple-choice" | "fill-blank"
-        prompt: string
-        options?: string[]
-        answer: string
-        explanation?: string
-      }[]
-    }[]
     const patterns: GrammarPattern[] = parsed.map((item, index) => ({
       id: `${Date.now()}-${index}`,
       title: item.title,
@@ -157,7 +177,7 @@ export function useAppData() {
     async (count: number) => {
       if (!data.profile) throw new Error("먼저 온보딩에서 프로필을 입력해주세요.")
       const startRank = data.vocab.length + 1
-      const raw = await completeWithLLM({
+      const parsed = await completeJson<{ word: string; meaning: string; example: string }[]>({
         ...activeProvider(),
         system: systemPrompt(),
         messages: [
@@ -165,8 +185,6 @@ export function useAppData() {
         ],
         maxTokens: 4000,
       })
-      const jsonText = raw.slice(raw.indexOf("["), raw.lastIndexOf("]") + 1)
-      const parsed = JSON.parse(jsonText) as { word: string; meaning: string; example: string }[]
       const newWords: VocabWord[] = parsed.map((item, index) => ({
         id: `${Date.now()}-${startRank + index}`,
         word: item.word,
@@ -215,7 +233,7 @@ export function useAppData() {
 
   const logToday = useCallback(
     (partial: Omit<DailyLog, "date">) => {
-      const date = todayKey()
+      const date = localDateKey()
       const existingIndex = data.dailyLogs.findIndex((l) => l.date === date)
       const entry: DailyLog = { date, ...partial }
       const next = [...data.dailyLogs]

@@ -18,11 +18,15 @@ export interface LearnerProfile {
   nativeLanguage: string
   currentLevel: ProficiencyLevel
   dailyMinutes: number
+  durationMonths: number
   goal: string
   environment: string
   interests: string
   createdAt: string
 }
+
+export const DURATION_OPTIONS = [1, 2, 3, 6, 12] as const
+export const DEFAULT_DURATION_MONTHS = 3
 
 export interface CurriculumPlan {
   generatedAt: string
@@ -107,6 +111,7 @@ export interface ProviderSettings {
 }
 
 export interface AppData {
+  schemaVersion: number
   provider: LlmProvider
   providers: Record<LlmProvider, ProviderSettings>
   profile: LearnerProfile | null
@@ -120,7 +125,10 @@ export interface AppData {
   progressReport: GeneratedDoc | null
 }
 
+export const CURRENT_SCHEMA_VERSION = 2
+
 export const DEFAULT_APP_DATA: AppData = {
+  schemaVersion: CURRENT_SCHEMA_VERSION,
   provider: "anthropic",
   providers: {
     anthropic: { apiKey: "", model: DEFAULT_MODELS.anthropic },

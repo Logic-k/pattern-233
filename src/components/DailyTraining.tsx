@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { localDateKey } from "../lib/date"
 import { useAsyncAction } from "../lib/useAsyncAction"
 import type { AppData, DailyLog } from "../types"
 import { GeneratedPanel } from "./GeneratedPanel"
@@ -13,7 +14,7 @@ export function DailyTraining({
   logToday: (partial: Omit<DailyLog, "date">) => void
 }) {
   const { run, loading, error } = useAsyncAction(generateDailyPlan)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDateKey()
   const existing = data.dailyLogs.find((l) => l.date === today)
 
   const [speakingMinutes, setSpeakingMinutes] = useState(existing?.speakingMinutes ?? 0)

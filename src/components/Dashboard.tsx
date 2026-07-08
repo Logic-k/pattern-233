@@ -1,4 +1,5 @@
 import { useMemo } from "react"
+import { localDateKey } from "../lib/date"
 import { dueWords, newWordsQueue } from "../lib/srs"
 import type { AppData } from "../types"
 import { LEVEL_LABELS } from "../types"
@@ -19,7 +20,7 @@ export function Dashboard({
     let count = 0
     const dates = new Set(data.dailyLogs.map((l) => l.date))
     const cursor = new Date()
-    while (dates.has(cursor.toISOString().slice(0, 10))) {
+    while (dates.has(localDateKey(cursor))) {
       count += 1
       cursor.setDate(cursor.getDate() - 1)
     }
@@ -69,12 +70,12 @@ export function Dashboard({
 
       {data.curriculum ? (
         <div className="curriculum-preview">
-          <h2>3개월 학습 시스템</h2>
+          <h2>{profile.durationMonths}개월 학습 시스템</h2>
           <MarkdownView text={data.curriculum.content} />
         </div>
       ) : (
         <div className="empty-hint">
-          아직 3개월 커리큘럼이 없습니다.{" "}
+          아직 {profile.durationMonths}개월 커리큘럼이 없습니다.{" "}
           <button type="button" onClick={() => onNavigate("settings")}>
             설정
           </button>

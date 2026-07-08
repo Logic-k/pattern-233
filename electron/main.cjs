@@ -60,6 +60,17 @@ function writeStore(data) {
   fs.writeFileSync(storePath(), JSON.stringify(onDisk, null, 2), "utf-8")
 }
 
+// Copy the current store.json aside before a schema migration rewrites it, so a
+// bad migration can't destroy the user's learning history. No-op if absent.
+function backupStore() {
+  const source = storePath()
+  if (!fs.existsSync(source)) return false
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+  const dest = path.join(path.dirname(source), `store.backup-${stamp}.json`)
+  fs.copyFileSync(source, dest)
+  return true
+}
+
 function requestJson(options, body) {
   return new Promise((resolve, reject) => {
     const req = https.request(options, (res) => {
@@ -197,6 +208,8 @@ ipcMain.handle("store:set", (_event, key, value) => {
   writeStore(data)
   return true
 })
+
+ipcMain.handle("store:backup", () => backupStore())
 
 ipcMain.handle("llm:complete", async (_event, args) => {
   if (!args.apiKey) {

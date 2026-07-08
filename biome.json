@@ -37,6 +37,6 @@
     }
   },
   "files": {
-    "includes": ["**", "!node_modules", "!dist", "!.vercel", "!.claude"]
+    "includes": ["**", "!node_modules", "!dist", "!release", "!.vercel", "!.claude"]
   }
 }

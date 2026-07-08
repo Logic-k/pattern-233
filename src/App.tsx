@@ -10,6 +10,7 @@ import { Sidebar, type ViewKey } from "./components/Sidebar"
 import { Speaking } from "./components/Speaking"
 import { Vocabulary } from "./components/Vocabulary"
 import { useAppData } from "./state/useAppData"
+import { DEFAULT_DURATION_MONTHS } from "./types"
 
 export function App() {
   const {
@@ -108,7 +109,9 @@ function DashboardWithGenerate({
       <Dashboard data={data} onNavigate={onNavigate} />
       <div className="generated-panel-actions dashboard-generate">
         <button type="button" onClick={handleGenerate} disabled={loading}>
-          {loading ? "생성 중..." : "3개월 커리큘럼 (재)생성"}
+          {loading
+            ? "생성 중..."
+            : `${data.profile?.durationMonths ?? DEFAULT_DURATION_MONTHS}개월 커리큘럼 (재)생성`}
         </button>
       </div>
       {error && <div className="error-banner">{error}</div>}

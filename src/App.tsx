@@ -1,0 +1,113 @@
+import { useState } from "react"
+import { DailyTraining } from "./components/DailyTraining"
+import { Dashboard } from "./components/Dashboard"
+import { Grammar } from "./components/Grammar"
+import { Immersion } from "./components/Immersion"
+import { Onboarding } from "./components/Onboarding"
+import { ProgressScreen } from "./components/Progress"
+import { Settings } from "./components/Settings"
+import { Sidebar, type ViewKey } from "./components/Sidebar"
+import { Speaking } from "./components/Speaking"
+import { Vocabulary } from "./components/Vocabulary"
+import { useAppData } from "./state/useAppData"
+
+export function App() {
+  const {
+    data,
+    ready,
+    setProvider,
+    setProviderSettings,
+    saveProfile,
+    generateCurriculum,
+    generateDailyPlan,
+    generateGrammar,
+    generateImmersion,
+    generateProgressReport,
+    generateVocabBatch,
+    reviewWord,
+    sendSpeakingMessage,
+    logToday,
+  } = useAppData()
+  const [view, setView] = useState<ViewKey>("dashboard")
+
+  if (!ready) {
+    return <div className="loading-screen">불러오는 중...</div>
+  }
+
+  if (!data.profile) {
+    return <Onboarding onSubmit={saveProfile} />
+  }
+
+  return (
+    <div className="app-shell">
+      <Sidebar active={view} onSelect={setView} targetLanguage={data.profile.targetLanguage} />
+      <main className="app-content">
+        {view === "dashboard" && (
+          <DashboardWithGenerate
+            data={data}
+            onNavigate={setView}
+            generateCurriculum={generateCurriculum}
+          />
+        )}
+        {view === "daily" && (
+          <DailyTraining data={data} generateDailyPlan={generateDailyPlan} logToday={logToday} />
+        )}
+        {view === "vocab" && (
+          <Vocabulary data={data} generateVocabBatch={generateVocabBatch} reviewWord={reviewWord} />
+        )}
+        {view === "grammar" && <Grammar data={data} generateGrammar={generateGrammar} />}
+        {view === "speaking" && <Speaking data={data} sendSpeakingMessage={sendSpeakingMessage} />}
+        {view === "immersion" && <Immersion data={data} generateImmersion={generateImmersion} />}
+        {view === "progress" && (
+          <ProgressScreen data={data} generateProgressReport={generateProgressReport} />
+        )}
+        {view === "settings" && (
+          <Settings
+            provider={data.provider}
+            providers={data.providers}
+            profile={data.profile}
+            onSelectProvider={setProvider}
+            onSaveProviderSettings={setProviderSettings}
+          />
+        )}
+      </main>
+    </div>
+  )
+}
+
+function DashboardWithGenerate({
+  data,
+  onNavigate,
+  generateCurriculum,
+}: {
+  data: Parameters<typeof Dashboard>[0]["data"]
+  onNavigate: (view: ViewKey) => void
+  generateCurriculum: () => Promise<void>
+}) {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleGenerate() {
+    setLoading(true)
+    setError(null)
+    try {
+      await generateCurriculum()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div>
+      <Dashboard data={data} onNavigate={onNavigate} />
+      <div className="generated-panel-actions dashboard-generate">
+        <button type="button" onClick={handleGenerate} disabled={loading}>
+          {loading ? "생성 중..." : "3개월 커리큘럼 (재)생성"}
+        </button>
+      </div>
+      {error && <div className="error-banner">{error}</div>}
+    </div>
+  )
+}

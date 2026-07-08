@@ -27,6 +27,8 @@ export function App() {
     reviewWord,
     sendSpeakingMessage,
     logToday,
+    exportBackup,
+    importBackup,
   } = useAppData()
   const [view, setView] = useState<ViewKey>("dashboard")
 
@@ -68,6 +70,8 @@ export function App() {
             profile={data.profile}
             onSelectProvider={setProvider}
             onSaveProviderSettings={setProviderSettings}
+            onExportBackup={exportBackup}
+            onImportBackup={importBackup}
           />
         )}
       </main>

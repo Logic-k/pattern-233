@@ -33,3 +33,14 @@ export async function saveField<K extends keyof AppData>(key: K, value: AppData[
   current[key] = value
   writeLocalFallback(current)
 }
+
+export function exportSnapshot(data: AppData): string {
+  const sanitizedProviders = Object.fromEntries(
+    Object.entries(data.providers).map(([name, settings]) => [name, { ...settings, apiKey: "" }]),
+  ) as AppData["providers"]
+  return JSON.stringify({ ...data, providers: sanitizedProviders }, null, 2)
+}
+
+export function parseSnapshot(json: string): Partial<AppData> {
+  return JSON.parse(json) as Partial<AppData>
+}

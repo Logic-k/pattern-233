@@ -156,6 +156,20 @@ button.success {
   background: var(--success);
 }
 
+.file-import-button {
+  background: var(--accent);
+  color: white;
+  border-radius: var(--radius);
+  padding: 10px 16px;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-block;
+}
+
+.file-import-button:hover {
+  background: var(--accent-strong);
+}
+
 input,
 select,
 textarea {

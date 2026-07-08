@@ -1,25 +1,63 @@
-const { app, BrowserWindow, ipcMain } = require("electron")
+const { app, BrowserWindow, ipcMain, safeStorage } = require("electron")
 const path = require("node:path")
 const fs = require("node:fs")
 const https = require("node:https")
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL
+const ENC_PREFIX = "enc:"
 
 function storePath() {
   return path.join(app.getPath("userData"), "store.json")
 }
 
-function readStore() {
+function encryptApiKey(plain) {
+  if (!plain || !safeStorage.isEncryptionAvailable()) return plain
+  return ENC_PREFIX + safeStorage.encryptString(plain).toString("base64")
+}
+
+function decryptApiKey(value) {
+  if (!value?.startsWith(ENC_PREFIX)) return value ?? ""
+  if (!safeStorage.isEncryptionAvailable()) return ""
   try {
-    return JSON.parse(fs.readFileSync(storePath(), "utf-8"))
+    return safeStorage.decryptString(Buffer.from(value.slice(ENC_PREFIX.length), "base64"))
   } catch {
-    return {}
+    return ""
   }
 }
 
+function encryptProviders(providers) {
+  if (!providers) return providers
+  const out = {}
+  for (const [name, settings] of Object.entries(providers)) {
+    out[name] = { ...settings, apiKey: encryptApiKey(settings.apiKey) }
+  }
+  return out
+}
+
+function decryptProviders(providers) {
+  if (!providers) return providers
+  const out = {}
+  for (const [name, settings] of Object.entries(providers)) {
+    out[name] = { ...settings, apiKey: decryptApiKey(settings.apiKey) }
+  }
+  return out
+}
+
+function readStore() {
+  let data
+  try {
+    data = JSON.parse(fs.readFileSync(storePath(), "utf-8"))
+  } catch {
+    data = {}
+  }
+  if (data.providers) data.providers = decryptProviders(data.providers)
+  return data
+}
+
 function writeStore(data) {
+  const onDisk = data.providers ? { ...data, providers: encryptProviders(data.providers) } : data
   fs.mkdirSync(path.dirname(storePath()), { recursive: true })
-  fs.writeFileSync(storePath(), JSON.stringify(data, null, 2), "utf-8")
+  fs.writeFileSync(storePath(), JSON.stringify(onDisk, null, 2), "utf-8")
 }
 
 function requestJson(options, body) {

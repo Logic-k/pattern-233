@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { type ChangeEvent, useState } from "react"
 import {
   LEVEL_LABELS,
   type LearnerProfile,
@@ -30,18 +30,24 @@ export function Settings({
   profile,
   onSelectProvider,
   onSaveProviderSettings,
+  onExportBackup,
+  onImportBackup,
 }: {
   provider: LlmProvider
   providers: Record<LlmProvider, ProviderSettings>
   profile: LearnerProfile | null
   onSelectProvider: (provider: LlmProvider) => void
   onSaveProviderSettings: (provider: LlmProvider, settings: ProviderSettings) => void
+  onExportBackup: () => string
+  onImportBackup: (json: string) => Promise<void>
 }) {
   const [activeTab, setActiveTab] = useState<LlmProvider>(provider)
   const current = providers[activeTab]
   const [draftKey, setDraftKey] = useState(current.apiKey)
   const [draftModel, setDraftModel] = useState(current.model)
   const [saved, setSaved] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [importDone, setImportDone] = useState(false)
 
   function switchTab(next: LlmProvider) {
     setActiveTab(next)
@@ -55,6 +61,33 @@ export function Settings({
     onSelectProvider(activeTab)
     setSaved(true)
     window.setTimeout(() => setSaved(false), 2000)
+  }
+
+  function handleExport() {
+    const json = onExportBackup()
+    const blob = new Blob([json], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `self-language-tutor-backup-${new Date().toISOString().slice(0, 10)}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    setImportError(null)
+    setImportDone(false)
+    try {
+      const text = await file.text()
+      await onImportBackup(text)
+      setImportDone(true)
+      window.setTimeout(() => setImportDone(false), 2000)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err))
+    }
   }
 
   return (
@@ -101,6 +134,25 @@ export function Settings({
           이 제공자로 저장하고 사용
         </button>
         {saved && <span className="saved-badge">저장되었습니다</span>}
+      </div>
+
+      <div className="settings-card">
+        <h2>학습 데이터 백업</h2>
+        <p className="subtitle">
+          커리큘럼, 어휘, 학습 기록 등을 JSON 파일로 내보내거나 불러올 수 있습니다. 보안을 위해 API
+          키는 백업 파일에 포함되지 않으니, 복원 후 설정 탭에서 다시 입력해주세요.
+        </p>
+        <div className="generated-panel-actions">
+          <button type="button" onClick={handleExport}>
+            내보내기
+          </button>
+          <label className="file-import-button">
+            가져오기
+            <input type="file" accept="application/json" onChange={handleImportFile} hidden />
+          </label>
+        </div>
+        {importDone && <span className="saved-badge">불러오기 완료</span>}
+        {importError && <div className="error-banner">{importError}</div>}
       </div>
 
       {profile && (

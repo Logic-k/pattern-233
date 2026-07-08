@@ -11,7 +11,7 @@ import {
   vocabGenerationPrompt,
 } from "../lib/prompts"
 import { scheduleAfterReview } from "../lib/srs"
-import { loadAppData, saveField } from "../lib/store"
+import { exportSnapshot, loadAppData, parseSnapshot, saveField } from "../lib/store"
 import {
   type AppData,
   type DailyLog,
@@ -229,6 +229,27 @@ export function useAppData() {
     [data.dailyLogs, update],
   )
 
+  const exportBackup = useCallback(() => exportSnapshot(data), [data])
+
+  const importBackup = useCallback(
+    async (json: string) => {
+      const parsed = parseSnapshot(json)
+      const merged: AppData = {
+        ...DEFAULT_APP_DATA,
+        ...data,
+        ...parsed,
+        providers: data.providers,
+      }
+      setData(merged)
+      await Promise.all(
+        (Object.keys(merged) as (keyof AppData)[])
+          .filter((key) => key !== "providers")
+          .map((key) => saveField(key, merged[key])),
+      )
+    },
+    [data],
+  )
+
   return {
     data,
     ready,
@@ -244,5 +265,7 @@ export function useAppData() {
     reviewWord,
     sendSpeakingMessage,
     logToday,
+    exportBackup,
+    importBackup,
   }
 }

@@ -2,13 +2,17 @@ import { type ChangeEvent, useState } from "react"
 import { localDateKey } from "../lib/date"
 import {
   type AudioSettings,
+  DURATION_OPTIONS,
   LEVEL_LABELS,
   type LearnerProfile,
   type LlmProvider,
   PROVIDER_LABELS,
+  type ProficiencyLevel,
   type ProviderSettings,
   type TtsProviderSetting,
 } from "../types"
+
+const LEVELS = Object.keys(LEVEL_LABELS) as ProficiencyLevel[]
 
 const PROVIDERS = Object.keys(PROVIDER_LABELS) as LlmProvider[]
 
@@ -35,6 +39,7 @@ export function Settings({
   onSelectProvider,
   onSaveProviderSettings,
   onSaveAudioSettings,
+  onSaveProfile,
   onExportBackup,
   onImportBackup,
 }: {
@@ -45,6 +50,7 @@ export function Settings({
   onSelectProvider: (provider: LlmProvider) => void
   onSaveProviderSettings: (provider: LlmProvider, settings: ProviderSettings) => void
   onSaveAudioSettings: (audio: AudioSettings) => void
+  onSaveProfile: (profile: LearnerProfile) => void
   onExportBackup: () => string
   onImportBackup: (json: string) => Promise<void>
 }) {
@@ -54,10 +60,12 @@ export function Settings({
   const [draftModel, setDraftModel] = useState(current.model)
   const [saved, setSaved] = useState(false)
   const [audioSaved, setAudioSaved] = useState(false)
+  const [profileSaved, setProfileSaved] = useState(false)
   const [ttsProvider, setTtsProvider] = useState<TtsProviderSetting>(audio.ttsProvider)
   const [sttEnabled, setSttEnabled] = useState(audio.sttEnabled)
   const [importError, setImportError] = useState<string | null>(null)
   const [importDone, setImportDone] = useState(false)
+  const [draftProfile, setDraftProfile] = useState<LearnerProfile | null>(profile)
 
   function switchTab(next: LlmProvider) {
     setActiveTab(next)
@@ -208,19 +216,116 @@ export function Settings({
         {importError && <div className="error-banner">{importError}</div>}
       </div>
 
-      {profile && (
+      {draftProfile && (
         <div className="settings-card">
           <h2>학습자 프로필</h2>
-          <ul className="profile-summary">
-            <li>목표 언어: {profile.targetLanguage}</li>
-            <li>모국어: {profile.nativeLanguage}</li>
-            <li>현재 실력: {LEVEL_LABELS[profile.currentLevel]}</li>
-            <li>하루 학습 시간: {profile.dailyMinutes}분</li>
-            <li>목표 학습 기간: {profile.durationMonths}개월</li>
-            <li>목표: {profile.goal}</li>
-            <li>학습 환경: {profile.environment}</li>
-            <li>관심사: {profile.interests}</li>
-          </ul>
+          <p className="subtitle">
+            온보딩에서 건너뛴 세부 항목도 여기서 언제든 수정할 수 있습니다. 커리큘럼을 다시 만들면
+            새 프로필이 반영됩니다.
+          </p>
+          <label>
+            목표 언어
+            <input
+              value={draftProfile.targetLanguage}
+              onChange={(e) => setDraftProfile({ ...draftProfile, targetLanguage: e.target.value })}
+            />
+          </label>
+          <label>
+            모국어
+            <input
+              value={draftProfile.nativeLanguage}
+              onChange={(e) => setDraftProfile({ ...draftProfile, nativeLanguage: e.target.value })}
+            />
+          </label>
+          <label>
+            현재 실력
+            <select
+              value={draftProfile.currentLevel}
+              onChange={(e) =>
+                setDraftProfile({
+                  ...draftProfile,
+                  currentLevel: e.target.value as ProficiencyLevel,
+                })
+              }
+            >
+              {LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {LEVEL_LABELS[level]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            하루 학습 시간 (분)
+            <input
+              type="number"
+              min={5}
+              max={480}
+              step={5}
+              value={draftProfile.dailyMinutes}
+              onChange={(e) =>
+                setDraftProfile({
+                  ...draftProfile,
+                  dailyMinutes: Math.max(5, Number(e.target.value) || 5),
+                })
+              }
+            />
+          </label>
+          <p className="audio-hint">
+            5~10분: 미니(쉐도잉+복습+소량 단어) · 15~20분: 짧은 세션(+문법) · 25분+: 전체 루틴
+          </p>
+          <label>
+            목표 학습 기간
+            <select
+              value={draftProfile.durationMonths}
+              onChange={(e) =>
+                setDraftProfile({ ...draftProfile, durationMonths: Number(e.target.value) })
+              }
+            >
+              {DURATION_OPTIONS.map((months) => (
+                <option key={months} value={months}>
+                  {months}개월
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            학습 목표
+            <input
+              value={draftProfile.goal}
+              onChange={(e) => setDraftProfile({ ...draftProfile, goal: e.target.value })}
+            />
+          </label>
+          <label>
+            학습 환경
+            <input
+              value={draftProfile.environment}
+              onChange={(e) => setDraftProfile({ ...draftProfile, environment: e.target.value })}
+            />
+          </label>
+          <label>
+            관심사
+            <input
+              value={draftProfile.interests}
+              onChange={(e) => setDraftProfile({ ...draftProfile, interests: e.target.value })}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              if (!draftProfile.targetLanguage.trim()) return
+              onSaveProfile({
+                ...draftProfile,
+                targetLanguage: draftProfile.targetLanguage.trim(),
+                nativeLanguage: draftProfile.nativeLanguage.trim() || "한국어",
+              })
+              setProfileSaved(true)
+              window.setTimeout(() => setProfileSaved(false), 2000)
+            }}
+          >
+            프로필 저장
+          </button>
+          {profileSaved && <span className="saved-badge">저장되었습니다</span>}
         </div>
       )}
     </div>

@@ -109,4 +109,10 @@ describe("migrate", () => {
     const result = migrate({ schemaVersion: 4, audio })
     expect(result.audio).toEqual(audio)
   })
+
+  it("adds immersionPlan null when migrating v4 → v5", () => {
+    const result = migrate({ schemaVersion: 4 })
+    expect(result.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
+    expect(result.immersionPlan).toBeNull()
+  })
 })

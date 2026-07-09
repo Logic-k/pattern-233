@@ -92,15 +92,45 @@ export function dailySessionPrompt(
   },
   dueCount: number,
   newCount: number,
+  budget?: {
+    minutes: number
+    label: string
+    shadowingSentences: number
+    includeGrammar: boolean
+    includeListening: boolean
+    includeSpeaking: boolean
+    grammarExerciseLimit: number
+  },
 ): string {
+  const minutes = budget?.minutes ?? profile.dailyMinutes
+  const shadowN = budget?.shadowingSentences ?? (minutes <= 10 ? 2 : 5)
+  const includeGrammar = budget?.includeGrammar ?? minutes > 10
+  const includeListening = budget?.includeListening ?? minutes > 20
+  const includeSpeaking = budget?.includeSpeaking ?? minutes > 20
+  const grammarN = budget?.grammarExerciseLimit ?? 2
+
+  const contentRules = [
+    `shadowing: 수준에 맞는 문장 정확히 ${shadowN}개 (짧고 말하기 쉽게)`,
+    includeGrammar
+      ? `grammar.exercises: ${grammarN}개만 (객관식 우선${grammarN >= 2 ? ", 가능하면 빈칸 1" : ""})`
+      : "grammar: 생략 가능 (짧은 세션이라 앱이 제외함). 빈 객체여도 됨",
+    includeListening
+      ? "listeningText: 받아쓰기용 짧은 문장 1개"
+      : "listeningText: 빈 문자열 (짧은 세션)",
+    includeSpeaking
+      ? "speakingMission + targetWords: 짧게"
+      : 'speakingMission: "" , targetWords: [] (짧은 세션)',
+  ].join("\n- ")
+
   return `최고 수준의 언어 코치 역할을 맡아주세요.
 오늘 ${profile.targetLanguage} 학습 세션에 쓸 콘텐츠 번들을 JSON으로만 만들어주세요.
+중요: 이 학습자는 하루 ${minutes}분(${budget?.label ?? "표준"})만 가능합니다. 길게 만들지 마세요.
 
 [학습자]
 - 수준: ${LEVEL_LABELS[profile.currentLevel]}
 - 목표: ${profile.goal}
 - 관심사: ${profile.interests}
-- 하루 가능 시간: ${profile.dailyMinutes}분
+- 하루 가능 시간: ${minutes}분 (이 시간을 절대 넘기지 말 것)
 
 [오늘 커리큘럼 주차]
 - ${week}주차 주제: ${weekPlan.theme}
@@ -113,67 +143,96 @@ export function dailySessionPrompt(
 - 새 단어 목표 ${newCount}개
 (SRS 복습/새 단어 카드 자체는 로컬 데이터가 담당하므로 만들지 마세요)
 
+콘텐츠 규칙:
+- ${contentRules}
+
 다음 필드만 채운 JSON 객체로만 응답하세요 (마크다운/코드블록/설명 없이 순수 JSON):
 {
   "shadowing": [
     {"text": "목표언어 문장", "translation": "한국어 뜻"}
   ],
-  "listeningText": "받아쓰기용 목표언어 짧은 문장 1~2개",
+  "listeningText": "받아쓰기용 목표언어 짧은 문장 또는 빈 문자열",
   "grammar": {
     "title": "오늘 패턴 이름",
     "explanation": "1문장 한국어 설명",
-    "examples": ["예문1", "예문2"],
+    "examples": ["예문1"],
     "exercises": [
-      {"type": "multiple-choice", "prompt": "문제", "options": ["a","b","c","d"], "answer": "정답", "explanation": "해설"},
-      {"type": "fill-blank", "prompt": "빈칸이 ____ 포함된 문장", "answer": "정답", "explanation": "해설"}
+      {"type": "multiple-choice", "prompt": "문제", "options": ["a","b","c","d"], "answer": "정답", "explanation": "해설"}
     ]
   },
-  "speakingMission": "오늘 말하기 미션 1문장 (상황 포함)",
-  "targetWords": ["미션에서 쓸 목표 단어1", "단어2"]
-}
-shadowing은 수준에 맞는 문장 4~6개, grammar.exercises는 반드시 객관식 1 + 빈칸 1을 포함하세요.`
+  "speakingMission": "말하기 미션 또는 빈 문자열",
+  "targetWords": []
+}`
 }
 
 export function speakingCoachSystemPrompt(profile: LearnerProfile): string {
-  return `전문 발음 코치이자 회화 전문가 역할을 맡아주세요.
-${profile.targetLanguage}의 말하기 유창성, 발음 정확도, 듣기 이해력, 자연스러운 말하기 리듬을
-향상시키는 훈련을 제공합니다. 학습자 수준은 ${LEVEL_LABELS[profile.currentLevel]}입니다.
-쉐도잉 문장, 롤플레이 대화, 발음 교정 피드백, 어려운 발음 연습, 매일 수행할 말하기 미션을 제공하세요.
-문법의 완벽함보다 실제 의사소통 능력 향상에 초점을 맞추고, 학습자가 ${profile.targetLanguage}로 말하면
-자연스러운 원어민 표현으로 고쳐주고 발음 팁과 함께 다음 대화를 이어가세요. 응답은 한국어 설명과
-${profile.targetLanguage} 예시를 함께 사용하세요.`
+  return `전문 발음 코치이자 회화 전문가입니다.
+${profile.targetLanguage} 회화를 돕습니다. 학습자 수준: ${LEVEL_LABELS[profile.currentLevel]}.
+
+응답 규칙 (중요):
+1. 한 번의 답변은 반드시 완결된 문장으로 끝냅니다. 중간에 끊기지 마세요.
+2. 분량은 한국어 기준 120~220자 분량으로 짧고 알차게. 장문 금지.
+3. 구조: (1) 학습자 발화 교정 1~2줄 (2) 자연스러운 ${profile.targetLanguage} 예시 1~2개 (3) 다음에 말해볼 한 줄 유도.
+4. 롤플레이 중이면 캐릭터 대사를 유지하되 위 구조를 지킵니다.
+5. 마크다운은 최소한만 사용합니다.`
 }
 
 export function immersionPrompt(profile: LearnerProfile): string {
   return `다국어 학습 전략가 역할을 맡아주세요.
-${profile.targetLanguage}를 매일 자연스럽게 접할 수 있도록 유튜브, 팟캐스트, 영화, 음악, SNS, 책,
-실제 대화 등을 활용한 완전한 몰입 환경을 설계해주세요.
+${profile.targetLanguage} 몰입 루틴을 JSON으로만 설계해주세요.
 
-학습자 수준: ${LEVEL_LABELS[profile.currentLevel]}, 관심사: ${profile.interests}, 하루 가능 시간: ${profile.dailyMinutes}분
+학습자 수준: ${LEVEL_LABELS[profile.currentLevel]}
+관심사: ${profile.interests}
+하루 가능 시간: ${profile.dailyMinutes}분
+목표: ${profile.goal}
 
-콘텐츠를 단순히 소비하는 것이 아니라 적극적으로 학습에 활용하는 방법도 함께 알려주세요.
-꾸준히 실천 가능하면서 즐겁게 지속할 수 있는 방식으로, 요일별/상황별 추천 콘텐츠 유형과 활용법을
-표로 정리해주세요. (특정 채널명을 지어내지 말고 장르/카테고리로 안내하세요)`
+특정 채널/크리에이터 이름을 지어내지 말고 장르·카테고리로만 안내하세요.
+하루 ${profile.dailyMinutes}분에 맞게 슬롯 합 시간이 과하지 않게 하세요.
+
+반드시 아래 JSON 객체만 출력 (마크다운/코드블록/설명 없이 순수 JSON):
+{
+  "summary": "이 루틴 한 줄 소개",
+  "dailyHabits": ["매일 할 습관 1", "습관 2", "습관 3"],
+  "tips": ["실천 팁 1", "팁 2"],
+  "slots": [
+    {
+      "day": "월" ,
+      "timeSlot": "아침 10분",
+      "mediaType": "팟캐스트",
+      "category": "뉴스 요약 / 초급 스토리텔링 등 장르",
+      "minutes": 10,
+      "mission": "듣고 표현 2개 메모하기",
+      "howTo": "재생→따라 말하기→메모 순서로 1~2문장 안내"
+    }
+  ]
+}
+slots는 요일(월~일) 또는 "매일" 기준 5~7개. minutes 합이 대략 하루 ${profile.dailyMinutes}분×주 분량에 맞게.
+문자열 안에 큰따옴표(")를 넣을 때는 반드시 \\" 로 이스케이프하세요. 후행 쉼표 금지.`
 }
 
 export function grammarPrompt(profile: LearnerProfile): string {
   return `최고 수준의 언어 교사 역할을 맡아주세요.
-${profile.targetLanguage}의 핵심 문법을 복잡한 이론 없이 가장 자주 사용하는 패턴 중심으로,
-실전에서 바로 활용 가능한 순서로 8개만 뽑아 학습자가 직접 풀어볼 수 있는 퀴즈로 만들어주세요.
+${profile.targetLanguage} 핵심 문법 패턴 5개만 JSON 배열로 만들어주세요.
 
 학습자 수준: ${LEVEL_LABELS[profile.currentLevel]}
 
-각 패턴은 간결하게 (설명 1문장, 예문 2개, 연습문제 2개: 객관식 1개 + 빈칸 채우기 1개)만
-작성하세요. 불필요한 설명 없이 아래 JSON 배열 형식으로만 응답하세요 (마크다운, 코드블록, 다른
-텍스트 없이 순수 JSON만):
+규칙:
+- 정확히 5개 패턴
+- 각 패턴: explanation 1문장(한국어), examples 2개, exercises 2개(multiple-choice 1 + fill-blank 1)
+- options는 정확히 4개
+- 순수 JSON 배열만 출력 (마크다운/코드블록/주석 금지)
+- 문자열 안 큰따옴표는 \\" 로 이스케이프, 후행 쉼표 금지
+- 응답이 중간에 끊기지 않도록 각 필드를 짧게
+
+형식:
 [
   {
     "title": "패턴 이름",
-    "explanation": "1문장 설명 (한국어)",
+    "explanation": "1문장 설명",
     "examples": ["예문1", "예문2"],
     "exercises": [
-      {"type": "multiple-choice", "prompt": "문제", "options": ["a", "b", "c", "d"], "answer": "정답", "explanation": "1문장 해설"},
-      {"type": "fill-blank", "prompt": "빈칸이 ____ 포함된 문장", "answer": "정답 단어/구", "explanation": "1문장 해설"}
+      {"type": "multiple-choice", "prompt": "문제", "options": ["a","b","c","d"], "answer": "a", "explanation": "해설"},
+      {"type": "fill-blank", "prompt": "____ 문장", "answer": "정답", "explanation": "해설"}
     ]
   }
 ]`

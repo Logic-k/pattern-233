@@ -26,6 +26,7 @@ export function App() {
     generateCurriculum,
     generateGrammar,
     generateImmersion,
+    toggleImmersionSlot,
     generateProgressReport,
     generateVocabBatch,
     ensureTodaySession,
@@ -35,6 +36,7 @@ export function App() {
     runLaunchAutomation,
     reviewWord,
     sendSpeakingMessage,
+    clearSpeakingChat,
     sendSessionSpeaking,
     exportBackup,
     importBackup,
@@ -87,8 +89,20 @@ export function App() {
           <Vocabulary data={data} generateVocabBatch={generateVocabBatch} reviewWord={reviewWord} />
         )}
         {view === "grammar" && <Grammar data={data} generateGrammar={generateGrammar} />}
-        {view === "speaking" && <Speaking data={data} sendSpeakingMessage={sendSpeakingMessage} />}
-        {view === "immersion" && <Immersion data={data} generateImmersion={generateImmersion} />}
+        {view === "speaking" && (
+          <Speaking
+            data={data}
+            sendSpeakingMessage={sendSpeakingMessage}
+            clearSpeakingChat={clearSpeakingChat}
+          />
+        )}
+        {view === "immersion" && (
+          <Immersion
+            data={data}
+            generateImmersion={generateImmersion}
+            toggleImmersionSlot={toggleImmersionSlot}
+          />
+        )}
         {view === "progress" && (
           <ProgressScreen data={data} generateProgressReport={generateProgressReport} />
         )}
@@ -101,6 +115,7 @@ export function App() {
             onSelectProvider={setProvider}
             onSaveProviderSettings={setProviderSettings}
             onSaveAudioSettings={setAudioSettings}
+            onSaveProfile={saveProfile}
             onExportBackup={exportBackup}
             onImportBackup={importBackup}
           />

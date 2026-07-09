@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import { localDateKey } from "../lib/date"
-import { weekPlanFor } from "../lib/session"
+import { sessionBudgetFor, weekPlanFor } from "../lib/session"
 import { dueWords, newWordsQueue } from "../lib/srs"
 import type { AppData, DailySession } from "../types"
 import { LEVEL_LABELS } from "../types"
@@ -39,6 +39,11 @@ export function Dashboard({
     return weekPlanFor(data.curriculum?.structured, todaySession.curriculumWeek)
   }, [data.curriculum?.structured, todaySession])
 
+  const budget = useMemo(
+    () => sessionBudgetFor(profile?.dailyMinutes ?? 10),
+    [profile?.dailyMinutes],
+  )
+
   if (!profile) return null
 
   const sessionCta = (() => {
@@ -72,6 +77,7 @@ export function Dashboard({
             <p className="subtitle">
               {todaySession.curriculumWeek}주차
               {weekPlan ? ` · ${weekPlan.theme}` : ""} · {todaySession.steps.length}단계
+              {` · ${budget.label} (약 ${todaySession.estimatedMinutes ?? budget.minutes}분)`}
               {todaySession.degraded ? " · 간이(로컬) 세션" : ""} · 상태:{" "}
               {statusLabel(todaySession.status)}
             </p>
@@ -79,7 +85,7 @@ export function Dashboard({
             <p className="subtitle">
               {automationRunning
                 ? "백그라운드에서 오늘 세션을 생성하고 있습니다..."
-                : "아직 오늘 세션이 없습니다. 버튼을 누르면 바로 준비합니다."}
+                : `아직 오늘 세션이 없습니다. ${budget.label}으로 준비됩니다.`}
             </p>
           )}
           {automationError && <div className="error-banner">{automationError}</div>}

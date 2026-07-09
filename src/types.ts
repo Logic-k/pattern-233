@@ -81,6 +81,28 @@ export interface GeneratedDoc {
   content: string
 }
 
+/** Structured immersion routine (card UI) — replaces wall-of-text markdown. */
+export interface ImmersionSlot {
+  id: string
+  day: string
+  timeSlot: string
+  mediaType: string
+  category: string
+  minutes: number
+  mission: string
+  howTo: string
+}
+
+export interface ImmersionPlan {
+  generatedAt: string
+  summary: string
+  dailyHabits: string[]
+  tips: string[]
+  slots: ImmersionSlot[]
+  /** Mission checkbox state keyed by slot id. */
+  completed: Record<string, boolean>
+}
+
 export type QuizType = "multiple-choice" | "fill-blank"
 
 export interface QuizQuestion {
@@ -141,6 +163,8 @@ export interface StepLog {
 
 export type SessionStatus = "ready" | "in-progress" | "done"
 
+export type SessionPace = "micro" | "short" | "standard" | "long"
+
 export interface DailySession {
   date: string
   curriculumWeek: number
@@ -152,6 +176,9 @@ export interface DailySession {
   currentStepIndex: number
   /** True when LLM content was skipped (API key missing / network failure). */
   degraded?: boolean
+  /** Profile dailyMinutes at generation time — drives step limits in the player. */
+  estimatedMinutes?: number
+  pace?: SessionPace
 }
 
 export interface AutomationLogEntry {
@@ -206,6 +233,8 @@ export interface AppData {
   speakingChat: ChatMessage[]
   grammarSet: GrammarSet | null
   immersionDoc: GeneratedDoc | null
+  /** Structured immersion cards (preferred over immersionDoc markdown). */
+  immersionPlan: ImmersionPlan | null
   dailyPlanDoc: GeneratedDoc | null
   progressReport: GeneratedDoc | null
   /** Date-keyed session history (local YYYY-MM-DD). */
@@ -214,8 +243,8 @@ export interface AppData {
   audio: AudioSettings
 }
 
-/** Phase 2 adds audio settings (TTS/STT) on top of sessions (v3). */
-export const CURRENT_SCHEMA_VERSION = 4
+/** Phase 2.1 adds structured immersionPlan on top of audio (v4). */
+export const CURRENT_SCHEMA_VERSION = 5
 
 export const DEFAULT_APP_DATA: AppData = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -232,6 +261,7 @@ export const DEFAULT_APP_DATA: AppData = {
   speakingChat: [],
   grammarSet: null,
   immersionDoc: null,
+  immersionPlan: null,
   dailyPlanDoc: null,
   progressReport: null,
   sessions: {},
@@ -239,7 +269,14 @@ export const DEFAULT_APP_DATA: AppData = {
   audio: { ...DEFAULT_AUDIO_SETTINGS },
 }
 
-/** Default daily new-word quota used by session engine and vocab top-up. */
+/**
+ * Daily new-word quota. Scales down hard for micro sessions so 5–10 minute
+ * learners are not handed a 15-card pile.
+ */
 export function dailyNewVocabQuota(dailyMinutes: number): number {
-  return Math.max(5, Math.min(15, Math.round(dailyMinutes / 6)))
+  if (dailyMinutes <= 5) return 2
+  if (dailyMinutes <= 10) return 3
+  if (dailyMinutes <= 20) return 4
+  if (dailyMinutes <= 30) return 5
+  return Math.max(5, Math.min(12, Math.round(dailyMinutes / 6)))
 }

@@ -191,9 +191,76 @@ label {
 }
 
 .onboarding {
-  max-width: 640px;
-  margin: 60px auto;
+  max-width: 720px;
+  margin: 40px auto 60px;
   padding: 0 24px;
+}
+
+.onboarding-section-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 16px;
+  min-height: 120px;
+}
+
+.preset-card:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
+}
+
+.preset-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.preset-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  flex: 1;
+}
+
+.preset-cta {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.onboarding-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 28px 0 18px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.onboarding-divider::before,
+.onboarding-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
 }
 
 .onboarding-form {
@@ -206,9 +273,78 @@ label {
   padding: 24px;
 }
 
+.onboarding-form.compact {
+  grid-template-columns: 1fr;
+  gap: 18px;
+}
+
 .onboarding-form label:nth-child(1),
 .onboarding-form button {
   grid-column: 1 / -1;
+}
+
+.onboarding-form.compact label:nth-child(1),
+.onboarding-form.compact button {
+  grid-column: auto;
+}
+
+.field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field-label {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.chip:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
+.chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
+.chip-custom-input {
+  margin-top: 4px;
+}
+
+.more-toggle {
+  justify-self: start;
+  margin-top: 0;
+}
+
+.onboarding-more {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.onboarding-hint {
+  margin: 0;
 }
 
 .stat-grid {
@@ -849,4 +985,149 @@ label {
 
 .checkbox-row input {
   width: auto;
+}
+
+/* --- Immersion plan cards --- */
+
+.immersion-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.immersion-hero {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 14%, var(--bg-elevated)),
+    var(--bg-elevated)
+  );
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+}
+
+.immersion-hero h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.immersion-progress-track {
+  height: 6px;
+  background: var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.immersion-progress-fill {
+  height: 100%;
+  background: var(--success);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.immersion-side-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.immersion-side-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+
+.immersion-side-card h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.immersion-slots-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+}
+
+.immersion-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.immersion-slot {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.immersion-slot.done {
+  border-color: color-mix(in srgb, var(--success) 50%, var(--border));
+  background: color-mix(in srgb, var(--success) 8%, var(--bg-elevated));
+}
+
+.immersion-slot-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.immersion-day {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.immersion-time {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.immersion-mins {
+  margin-left: auto;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.immersion-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.immersion-type {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.immersion-cat {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.immersion-mission {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.immersion-how {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.immersion-check {
+  margin-top: 4px;
+  font-size: 13px;
 }

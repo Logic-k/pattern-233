@@ -11,6 +11,7 @@ import {
   startRecording,
   type TtsProvider,
 } from "../lib/audio"
+import { sessionBudgetFor } from "../lib/session"
 import { dueWords, newWordsQueue } from "../lib/srs"
 import type {
   AppData,
@@ -161,6 +162,8 @@ export function SessionPlayer({
         <h1>오늘 세션 준비 완료</h1>
         <p className="subtitle">
           {live.curriculumWeek}주차 · {live.steps.length}단계
+          {live.estimatedMinutes ? ` · 약 ${live.estimatedMinutes}분` : ""}
+          {live.pace === "micro" || live.pace === "short" ? " · 짧은 루틴" : ""}
           {live.degraded
             ? " · API 키 없음/생성 실패로 로컬 복습 세션입니다"
             : " · AI가 생성한 맞춤 세션"}
@@ -213,6 +216,7 @@ export function SessionPlayer({
         targetLanguage={targetLanguage}
         audio={audio}
         openaiKey={openaiKey}
+        dailyMinutes={data.profile?.dailyMinutes ?? live.estimatedMinutes ?? 30}
         onReviewWord={onReviewWord}
         onSendSpeaking={onSendSpeaking}
         onFinish={(log) => onRecordStep(log, true)}
@@ -227,6 +231,7 @@ function StepRunner({
   targetLanguage,
   audio,
   openaiKey,
+  dailyMinutes,
   onReviewWord,
   onSendSpeaking,
   onFinish,
@@ -236,6 +241,7 @@ function StepRunner({
   targetLanguage: string
   audio: AudioSettings
   openaiKey: string
+  dailyMinutes: number
   onReviewWord: (wordId: string, remembered: boolean) => void
   onSendSpeaking: (
     messages: { role: "user" | "assistant"; content: string }[],
@@ -245,6 +251,7 @@ function StepRunner({
   onFinish: (log: StepLog) => void
 }) {
   const startedAt = useRef(Date.now())
+  const budget = sessionBudgetFor(dailyMinutes)
 
   function secondsElapsed(): number {
     return Math.max(1, Math.round((Date.now() - startedAt.current) / 1000))
@@ -262,7 +269,7 @@ function StepRunner({
   if (step.kind === "shadowing") {
     return (
       <ShadowingStep
-        sentences={step.sentences}
+        sentences={step.sentences.slice(0, budget.shadowingSentences)}
         targetLanguage={targetLanguage}
         audio={audio}
         openaiKey={openaiKey}
@@ -274,7 +281,7 @@ function StepRunner({
     return (
       <VocabFlashStep
         title="SRS 복습"
-        words={dueWords(vocab, 20)}
+        words={dueWords(vocab, budget.srsLimit)}
         emptyHint="오늘 복습할 단어가 없습니다. 다음으로 넘어가세요."
         onReviewWord={onReviewWord}
         onDone={(reviewed) => finish({ meta: { reviewed } })}
@@ -285,7 +292,7 @@ function StepRunner({
     return (
       <VocabFlashStep
         title="새 단어 학습"
-        words={newWordsQueue(vocab, step.count)}
+        words={newWordsQueue(vocab, Math.min(step.count, budget.newVocabCount))}
         emptyHint="새 단어 큐가 비어 있습니다. 대시보드 자동화 또는 어휘 화면에서 단어를 생성하세요."
         onReviewWord={onReviewWord}
         onDone={(learned) => finish({ meta: { learned } })}

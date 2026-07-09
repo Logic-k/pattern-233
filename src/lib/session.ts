@@ -5,6 +5,7 @@ import type {
   GrammarPattern,
   LearnerProfile,
   QuizQuestion,
+  SessionPace,
   SessionStep,
   StepLog,
   StructuredCurriculum,
@@ -12,6 +13,116 @@ import type {
 } from "../types"
 import { dailyNewVocabQuota } from "../types"
 import { localDateKey } from "./date"
+
+/** How much content fits into a profile's dailyMinutes budget. */
+export interface SessionBudget {
+  pace: SessionPace
+  minutes: number
+  include: {
+    shadowing: boolean
+    srsReview: boolean
+    newVocab: boolean
+    grammar: boolean
+    listening: boolean
+    speaking: boolean
+  }
+  shadowingSentences: number
+  srsLimit: number
+  newVocabCount: number
+  grammarExerciseLimit: number
+  speakingTargetWords: number
+  label: string
+}
+
+/**
+ * Map daily study minutes → a concrete session shape.
+ * Micro (≤10) prioritizes SRS + a tiny bit of input; full pipeline only at ≥25.
+ */
+export function sessionBudgetFor(dailyMinutes: number): SessionBudget {
+  const minutes = Math.max(5, dailyMinutes)
+
+  if (minutes <= 10) {
+    return {
+      pace: "micro",
+      minutes,
+      include: {
+        shadowing: true,
+        srsReview: true,
+        newVocab: true,
+        grammar: false,
+        listening: false,
+        speaking: false,
+      },
+      shadowingSentences: minutes <= 5 ? 2 : 3,
+      srsLimit: minutes <= 5 ? 4 : 6,
+      newVocabCount: dailyNewVocabQuota(minutes),
+      grammarExerciseLimit: 0,
+      speakingTargetWords: 0,
+      label: minutes <= 5 ? "5분 미니 루틴" : "10분 짧은 루틴",
+    }
+  }
+
+  if (minutes <= 20) {
+    return {
+      pace: "short",
+      minutes,
+      include: {
+        shadowing: true,
+        srsReview: true,
+        newVocab: true,
+        grammar: true,
+        listening: false,
+        speaking: false,
+      },
+      shadowingSentences: 3,
+      srsLimit: 8,
+      newVocabCount: dailyNewVocabQuota(minutes),
+      grammarExerciseLimit: 1,
+      speakingTargetWords: 0,
+      label: "15~20분 짧은 세션",
+    }
+  }
+
+  if (minutes <= 40) {
+    return {
+      pace: "standard",
+      minutes,
+      include: {
+        shadowing: true,
+        srsReview: true,
+        newVocab: true,
+        grammar: true,
+        listening: true,
+        speaking: true,
+      },
+      shadowingSentences: 5,
+      srsLimit: 12,
+      newVocabCount: dailyNewVocabQuota(minutes),
+      grammarExerciseLimit: 2,
+      speakingTargetWords: 4,
+      label: "표준 세션",
+    }
+  }
+
+  return {
+    pace: "long",
+    minutes,
+    include: {
+      shadowing: true,
+      srsReview: true,
+      newVocab: true,
+      grammar: true,
+      listening: true,
+      speaking: true,
+    },
+    shadowingSentences: 6,
+    srsLimit: 20,
+    newVocabCount: dailyNewVocabQuota(minutes),
+    grammarExerciseLimit: 2,
+    speakingTargetWords: 6,
+    label: "집중 세션",
+  }
+}
 
 /** 1-based curriculum week from profile start date (local calendar days). */
 export function curriculumWeekNumber(createdAt: string, today: Date = new Date()): number {
@@ -48,17 +159,30 @@ function stepId(kind: string, index: number): string {
 
 /**
  * Offline / no-key fallback: only local SRS steps so the app never blocks on
- * session generation failure.
+ * session generation failure. Respects the time budget when provided.
  */
 export function buildDegradedSession(
   date: string,
   week: number,
   newVocabCount: number,
+  budget?: SessionBudget,
 ): DailySession {
-  const steps: SessionStep[] = [
-    { id: stepId("srs-review", 0), kind: "srs-review" },
-    { id: stepId("new-vocab", 1), kind: "new-vocab", count: newVocabCount },
-  ]
+  const b = budget ?? sessionBudgetFor(30)
+  const steps: SessionStep[] = []
+  let index = 0
+  if (b.include.srsReview) {
+    steps.push({ id: stepId("srs-review", index++), kind: "srs-review" })
+  }
+  if (b.include.newVocab) {
+    steps.push({
+      id: stepId("new-vocab", index++),
+      kind: "new-vocab",
+      count: Math.min(newVocabCount, b.newVocabCount),
+    })
+  }
+  if (steps.length === 0) {
+    steps.push({ id: stepId("srs-review", 0), kind: "srs-review" })
+  }
   return {
     date,
     curriculumWeek: week,
@@ -67,6 +191,8 @@ export function buildDegradedSession(
     stepLogs: [],
     currentStepIndex: 0,
     degraded: true,
+    estimatedMinutes: b.minutes,
+    pace: b.pace,
   }
 }
 
@@ -110,23 +236,27 @@ function normalizeExercises(
     })
 }
 
-function normalizeGrammar(raw: RawSessionBundle["grammar"], stamp: string): GrammarPattern | null {
-  if (!raw?.title || !raw.explanation) return null
+function normalizeGrammar(
+  raw: RawSessionBundle["grammar"],
+  stamp: string,
+  exerciseLimit: number,
+): GrammarPattern | null {
+  if (!raw?.title || !raw.explanation || exerciseLimit <= 0) return null
   const id = `session-grammar-${stamp}`
-  const exercises = normalizeExercises(raw.exercises ?? [], id)
+  const exercises = normalizeExercises(raw.exercises ?? [], id).slice(0, exerciseLimit)
   if (exercises.length === 0) return null
   return {
     id,
     title: raw.title,
     explanation: raw.explanation,
-    examples: (raw.examples ?? []).filter(Boolean).slice(0, 4),
+    examples: (raw.examples ?? []).filter(Boolean).slice(0, 2),
     exercises,
   }
 }
 
 /**
- * Turn a raw LLM bundle into a full DailySession with fixed step order.
- * Missing LLM pieces are simply omitted; SRS steps always remain.
+ * Turn a raw LLM bundle into a DailySession shaped by the time budget.
+ * Short budgets drop heavy steps (listening/speaking/grammar) entirely.
  */
 export function normalizeSessionBundle(
   raw: RawSessionBundle,
@@ -134,36 +264,47 @@ export function normalizeSessionBundle(
     date: string
     week: number
     newVocabCount: number
+    budget?: SessionBudget
   },
 ): DailySession {
+  const budget = opts.budget ?? sessionBudgetFor(30)
   const stamp = String(Date.now())
   const steps: SessionStep[] = []
   let index = 0
 
-  const sentences = (raw.shadowing ?? [])
-    .filter((s) => s.text)
-    .map((s) => ({
-      text: s.text as string,
-      translation: s.translation ?? "",
-    }))
-    .slice(0, 8)
-  if (sentences.length > 0) {
-    steps.push({ id: stepId("shadowing", index++), kind: "shadowing", sentences })
+  if (budget.include.shadowing) {
+    const sentences = (raw.shadowing ?? [])
+      .filter((s) => s.text)
+      .map((s) => ({
+        text: s.text as string,
+        translation: s.translation ?? "",
+      }))
+      .slice(0, budget.shadowingSentences)
+    if (sentences.length > 0) {
+      steps.push({ id: stepId("shadowing", index++), kind: "shadowing", sentences })
+    }
   }
 
-  steps.push({ id: stepId("srs-review", index++), kind: "srs-review" })
-  steps.push({
-    id: stepId("new-vocab", index++),
-    kind: "new-vocab",
-    count: opts.newVocabCount,
-  })
-
-  const grammar = normalizeGrammar(raw.grammar, stamp)
-  if (grammar) {
-    steps.push({ id: stepId("grammar-quiz", index++), kind: "grammar-quiz", pattern: grammar })
+  if (budget.include.srsReview) {
+    steps.push({ id: stepId("srs-review", index++), kind: "srs-review" })
   }
 
-  if (raw.listeningText?.trim()) {
+  if (budget.include.newVocab) {
+    steps.push({
+      id: stepId("new-vocab", index++),
+      kind: "new-vocab",
+      count: Math.min(opts.newVocabCount, budget.newVocabCount),
+    })
+  }
+
+  if (budget.include.grammar) {
+    const grammar = normalizeGrammar(raw.grammar, stamp, budget.grammarExerciseLimit)
+    if (grammar) {
+      steps.push({ id: stepId("grammar-quiz", index++), kind: "grammar-quiz", pattern: grammar })
+    }
+  }
+
+  if (budget.include.listening && raw.listeningText?.trim()) {
     steps.push({
       id: stepId("listening", index++),
       kind: "listening",
@@ -172,18 +313,19 @@ export function normalizeSessionBundle(
     })
   }
 
-  if (raw.speakingMission?.trim()) {
+  if (budget.include.speaking && raw.speakingMission?.trim()) {
     steps.push({
       id: stepId("speaking-mission", index++),
       kind: "speaking-mission",
       mission: raw.speakingMission.trim(),
-      targetWords: (raw.targetWords ?? []).filter(Boolean).slice(0, 8),
+      targetWords: (raw.targetWords ?? [])
+        .filter(Boolean)
+        .slice(0, budget.speakingTargetWords || 4),
     })
   }
 
-  // If LLM returned nothing usable beyond empty arrays, still keep SRS steps.
   if (steps.length === 0) {
-    return buildDegradedSession(opts.date, opts.week, opts.newVocabCount)
+    return buildDegradedSession(opts.date, opts.week, opts.newVocabCount, budget)
   }
 
   return {
@@ -194,6 +336,8 @@ export function normalizeSessionBundle(
     stepLogs: [],
     currentStepIndex: 0,
     degraded: false,
+    estimatedMinutes: budget.minutes,
+    pace: budget.pace,
   }
 }
 
@@ -325,7 +469,11 @@ export function todaySessionKey(date: Date = new Date()): string {
 }
 
 export function newVocabCountForProfile(profile: LearnerProfile): number {
-  return dailyNewVocabQuota(profile.dailyMinutes)
+  return sessionBudgetFor(profile.dailyMinutes).newVocabCount
+}
+
+export function srsLimitForProfile(profile: LearnerProfile): number {
+  return sessionBudgetFor(profile.dailyMinutes).srsLimit
 }
 
 /** How many brand-new (box 0) words should stay buffered. */

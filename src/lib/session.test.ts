@@ -8,6 +8,7 @@ import {
   needsVocabTopUp,
   normalizeSessionBundle,
   normalizeStructuredCurriculum,
+  sessionBudgetFor,
   startSession,
   vocabTopUpThreshold,
 } from "./session"
@@ -32,46 +33,86 @@ describe("curriculumWeekNumber", () => {
   })
 })
 
+describe("sessionBudgetFor", () => {
+  it("uses micro pace for 5–10 minutes without heavy steps", () => {
+    const micro = sessionBudgetFor(5)
+    expect(micro.pace).toBe("micro")
+    expect(micro.include.grammar).toBe(false)
+    expect(micro.include.listening).toBe(false)
+    expect(micro.include.speaking).toBe(false)
+    expect(micro.shadowingSentences).toBeLessThanOrEqual(3)
+    expect(micro.newVocabCount).toBeLessThanOrEqual(3)
+  })
+
+  it("adds grammar only for short (≤20) and full pipeline above 20", () => {
+    expect(sessionBudgetFor(15).include.grammar).toBe(true)
+    expect(sessionBudgetFor(15).include.speaking).toBe(false)
+    expect(sessionBudgetFor(30).include.speaking).toBe(true)
+    expect(sessionBudgetFor(30).include.listening).toBe(true)
+  })
+})
+
 describe("buildDegradedSession", () => {
   it("only includes local SRS steps and marks degraded", () => {
     const session = buildDegradedSession("2026-07-09", 2, 8)
     expect(session.degraded).toBe(true)
     expect(session.status).toBe("ready")
     expect(session.steps.map((s) => s.kind)).toEqual(["srs-review", "new-vocab"])
-    expect(session.steps[1]).toMatchObject({ kind: "new-vocab", count: 8 })
+    // Default budget (30m) caps new-vocab to the budget quota.
+    expect(session.steps[1]).toMatchObject({
+      kind: "new-vocab",
+      count: sessionBudgetFor(30).newVocabCount,
+    })
+  })
+
+  it("caps new vocab for a micro budget", () => {
+    const budget = sessionBudgetFor(5)
+    const session = buildDegradedSession("2026-07-09", 1, 20, budget)
+    const newStep = session.steps.find((s) => s.kind === "new-vocab")
+    expect(newStep).toMatchObject({ kind: "new-vocab", count: budget.newVocabCount })
   })
 })
 
 describe("normalizeSessionBundle", () => {
-  it("builds ordered steps from a full LLM payload", () => {
-    const session = normalizeSessionBundle(
-      {
-        shadowing: [{ text: "Hello", translation: "안녕" }],
-        listeningText: "How are you?",
-        grammar: {
-          title: "Present simple",
-          explanation: "사실/습관",
-          examples: ["I work."],
-          exercises: [
-            {
-              type: "multiple-choice",
-              prompt: "I ___ every day.",
-              options: ["work", "worked"],
-              answer: "work",
-            },
-            {
-              type: "fill-blank",
-              prompt: "She ____ coffee.",
-              answer: "drinks",
-            },
-          ],
+  const fullPayload = {
+    shadowing: [
+      { text: "Hello", translation: "안녕" },
+      { text: "Hi", translation: "안녕2" },
+      { text: "Hey", translation: "안녕3" },
+      { text: "Yo", translation: "안녕4" },
+    ],
+    listeningText: "How are you?",
+    grammar: {
+      title: "Present simple",
+      explanation: "사실/습관",
+      examples: ["I work."],
+      exercises: [
+        {
+          type: "multiple-choice" as const,
+          prompt: "I ___ every day.",
+          options: ["work", "worked"],
+          answer: "work",
         },
-        speakingMission: "카페에서 주문하기",
-        targetWords: ["coffee", "please"],
-      },
-      { date: "2026-07-09", week: 1, newVocabCount: 5 },
-    )
+        {
+          type: "fill-blank" as const,
+          prompt: "She ____ coffee.",
+          answer: "drinks",
+        },
+      ],
+    },
+    speakingMission: "카페에서 주문하기",
+    targetWords: ["coffee", "please"],
+  }
+
+  it("builds ordered steps from a full LLM payload on a standard budget", () => {
+    const session = normalizeSessionBundle(fullPayload, {
+      date: "2026-07-09",
+      week: 1,
+      newVocabCount: 5,
+      budget: sessionBudgetFor(30),
+    })
     expect(session.degraded).toBe(false)
+    expect(session.pace).toBe("standard")
     expect(session.steps.map((s) => s.kind)).toEqual([
       "shadowing",
       "srs-review",
@@ -80,6 +121,21 @@ describe("normalizeSessionBundle", () => {
       "listening",
       "speaking-mission",
     ])
+  })
+
+  it("drops heavy steps for a micro budget", () => {
+    const session = normalizeSessionBundle(fullPayload, {
+      date: "2026-07-09",
+      week: 1,
+      newVocabCount: 5,
+      budget: sessionBudgetFor(5),
+    })
+    expect(session.pace).toBe("micro")
+    expect(session.steps.map((s) => s.kind)).toEqual(["shadowing", "srs-review", "new-vocab"])
+    const shadow = session.steps.find((s) => s.kind === "shadowing")
+    if (shadow?.kind === "shadowing") {
+      expect(shadow.sentences.length).toBeLessThanOrEqual(2)
+    }
   })
 
   it("falls back to degraded when payload is empty", () => {

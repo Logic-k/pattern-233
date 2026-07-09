@@ -24,6 +24,7 @@ import {
   normalizeStructuredCurriculum,
   type RawCurriculumPayload,
   type RawSessionBundle,
+  sessionBudgetFor,
   startSession,
   todaySessionKey,
   weekPlanFor,
@@ -105,7 +106,30 @@ export function useAppData() {
 
   const setAudioSettings = useCallback((audio: AudioSettings) => update("audio", audio), [update])
 
-  const saveProfile = useCallback((profile: LearnerProfile) => update("profile", profile), [update])
+  const saveProfile = useCallback(
+    (profile: LearnerProfile) => {
+      const current = dataRef.current
+      const prevMinutes = current.profile?.dailyMinutes
+      // Changing daily time should rebuild a not-yet-started session for today.
+      if (prevMinutes !== undefined && prevMinutes !== profile.dailyMinutes) {
+        const date = todaySessionKey()
+        const existing = current.sessions[date]
+        if (existing?.status === "ready") {
+          const { [date]: _removed, ...rest } = current.sessions
+          setData((prev) => {
+            const next = { ...prev, profile, sessions: rest }
+            dataRef.current = next
+            return next
+          })
+          void saveField("profile", profile)
+          void saveField("sessions", rest)
+          return
+        }
+      }
+      update("profile", profile)
+    },
+    [update],
+  )
 
   const activeProvider = useCallback(() => {
     const current = dataRef.current
@@ -168,14 +192,14 @@ export function useAppData() {
     if (!current.profile) throw new Error("먼저 온보딩에서 프로필을 입력해주세요.")
     const parsed = await completeJson<
       {
-        title: string
-        explanation: string
-        examples: string[]
-        exercises: {
-          type: "multiple-choice" | "fill-blank"
-          prompt: string
+        title?: string
+        explanation?: string
+        examples?: string[]
+        exercises?: {
+          type?: "multiple-choice" | "fill-blank" | string
+          prompt?: string
           options?: string[]
-          answer: string
+          answer?: string
           explanation?: string
         }[]
       }[]
@@ -183,38 +207,117 @@ export function useAppData() {
       ...activeProvider(),
       system: systemPrompt(),
       messages: [{ role: "user", content: grammarPrompt(current.profile) }],
-      maxTokens: 3000,
+      maxTokens: 6000,
     })
-    const patterns: GrammarPattern[] = parsed.map((item, index) => ({
-      id: `${Date.now()}-${index}`,
-      title: item.title,
-      explanation: item.explanation,
-      examples: item.examples,
-      exercises: item.exercises.map(
-        (exercise, exerciseIndex): QuizQuestion => ({
-          id: `${Date.now()}-${index}-${exerciseIndex}`,
-          type: exercise.type,
-          prompt: exercise.prompt,
-          answer: exercise.answer,
-          ...(exercise.options ? { options: exercise.options } : {}),
-          ...(exercise.explanation ? { explanation: exercise.explanation } : {}),
-        }),
-      ),
-    }))
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      throw new Error("문법 패턴을 받지 못했습니다. 다시 생성해 주세요.")
+    }
+    const patterns: GrammarPattern[] = parsed
+      .filter((item) => item.title && item.explanation)
+      .slice(0, 5)
+      .map((item, index) => {
+        const exercises = (item.exercises ?? [])
+          .filter((e) => e.prompt && e.answer)
+          .slice(0, 2)
+          .map((exercise, exerciseIndex): QuizQuestion => {
+            const type = exercise.type === "fill-blank" ? "fill-blank" : "multiple-choice"
+            const q: QuizQuestion = {
+              id: `${Date.now()}-${index}-${exerciseIndex}`,
+              type,
+              prompt: exercise.prompt as string,
+              answer: exercise.answer as string,
+            }
+            if (exercise.options?.length) q.options = exercise.options
+            if (exercise.explanation) q.explanation = exercise.explanation
+            return q
+          })
+        return {
+          id: `${Date.now()}-${index}`,
+          title: item.title as string,
+          explanation: item.explanation as string,
+          examples: (item.examples ?? []).filter(Boolean).slice(0, 2),
+          exercises,
+        }
+      })
+      .filter((p) => p.exercises.length > 0)
+    if (patterns.length === 0) {
+      throw new Error("유효한 문법 퀴즈를 만들지 못했습니다. 다시 시도해 주세요.")
+    }
     update("grammarSet", { generatedAt: new Date().toISOString(), patterns })
   }, [activeProvider, update])
 
   const generateImmersion = useCallback(async () => {
     const current = dataRef.current
     if (!current.profile) throw new Error("먼저 온보딩에서 프로필을 입력해주세요.")
-    const content = await completeWithLLM({
+    const raw = await completeJson<{
+      summary?: string
+      dailyHabits?: string[]
+      tips?: string[]
+      slots?: {
+        day?: string
+        timeSlot?: string
+        mediaType?: string
+        category?: string
+        minutes?: number
+        mission?: string
+        howTo?: string
+      }[]
+    }>({
       ...activeProvider(),
       system: systemPrompt(),
       messages: [{ role: "user", content: immersionPrompt(current.profile) }],
-      maxTokens: 5000,
+      maxTokens: 4500,
     })
-    update("immersionDoc", { generatedAt: new Date().toISOString(), content })
+    const stamp = Date.now()
+    const slots = (raw.slots ?? [])
+      .filter((s) => s.mediaType && s.mission)
+      .slice(0, 8)
+      .map((s, i) => ({
+        id: `imm-${stamp}-${i}`,
+        day: s.day?.trim() || "매일",
+        timeSlot: s.timeSlot?.trim() || "자투리 시간",
+        mediaType: s.mediaType?.trim() || "콘텐츠",
+        category: s.category?.trim() || "자유 주제",
+        minutes: Math.max(5, Math.min(60, Number(s.minutes) || 10)),
+        mission: s.mission?.trim() || "듣고 표현 메모하기",
+        howTo: s.howTo?.trim() || "재생 후 핵심 표현을 따라 말해 보세요.",
+      }))
+    if (slots.length === 0) {
+      throw new Error("몰입 슬롯을 받지 못했습니다. 다시 생성해 주세요.")
+    }
+    const plan = {
+      generatedAt: new Date().toISOString(),
+      summary: raw.summary?.trim() || `${current.profile.targetLanguage} 몰입 루틴`,
+      dailyHabits: (raw.dailyHabits ?? []).filter(Boolean).slice(0, 5),
+      tips: (raw.tips ?? []).filter(Boolean).slice(0, 5),
+      slots,
+      completed: {},
+    }
+    update("immersionPlan", plan)
+    // Keep a short text snapshot for backups / older UI paths.
+    update("immersionDoc", {
+      generatedAt: plan.generatedAt,
+      content: [
+        `# ${plan.summary}`,
+        "",
+        ...plan.slots.map(
+          (s) =>
+            `- **${s.day} ${s.timeSlot}** (${s.minutes}분) ${s.mediaType} · ${s.category} — ${s.mission}`,
+        ),
+      ].join("\n"),
+    })
   }, [activeProvider, update])
+
+  const toggleImmersionSlot = useCallback(
+    (slotId: string) => {
+      const current = dataRef.current
+      if (!current.immersionPlan) return
+      const completed = { ...current.immersionPlan.completed }
+      completed[slotId] = !completed[slotId]
+      update("immersionPlan", { ...current.immersionPlan, completed })
+    },
+    [update],
+  )
 
   const generateProgressReport = useCallback(
     async (period: "weekly" | "monthly") => {
@@ -293,12 +396,13 @@ export function useAppData() {
 
     const week = curriculumWeekNumber(current.profile.createdAt)
     const plan = weekPlanFor(current.curriculum?.structured, week)
+    const budget = sessionBudgetFor(current.profile.dailyMinutes)
     const newCount = newVocabCountForProfile(current.profile)
-    const dueCount = dueWords(current.vocab, 999).length
+    const dueCount = dueWords(current.vocab, budget.srsLimit).length
 
     const settings = current.providers[current.provider]
     if (!settings.apiKey) {
-      const degraded = buildDegradedSession(date, week, newCount)
+      const degraded = buildDegradedSession(date, week, newCount, budget)
       saveSession(degraded)
       return degraded
     }
@@ -310,16 +414,29 @@ export function useAppData() {
         messages: [
           {
             role: "user",
-            content: dailySessionPrompt(current.profile, week, plan, dueCount, newCount),
+            content: dailySessionPrompt(current.profile, week, plan, dueCount, newCount, {
+              minutes: budget.minutes,
+              label: budget.label,
+              shadowingSentences: budget.shadowingSentences,
+              includeGrammar: budget.include.grammar,
+              includeListening: budget.include.listening,
+              includeSpeaking: budget.include.speaking,
+              grammarExerciseLimit: budget.grammarExerciseLimit,
+            }),
           },
         ],
-        maxTokens: 4000,
+        maxTokens: budget.pace === "micro" ? 2000 : 4000,
       })
-      const session = normalizeSessionBundle(raw, { date, week, newVocabCount: newCount })
+      const session = normalizeSessionBundle(raw, {
+        date,
+        week,
+        newVocabCount: newCount,
+        budget,
+      })
       saveSession(session)
       return session
     } catch {
-      const degraded = buildDegradedSession(date, week, newCount)
+      const degraded = buildDegradedSession(date, week, newCount, budget)
       saveSession(degraded)
       return degraded
     }
@@ -421,19 +538,29 @@ export function useAppData() {
         { role: "user" as const, content: userMessage, createdAt: new Date().toISOString() },
       ]
       update("speakingChat", history)
+      // Keep last 12 turns for context cost; raise maxTokens so answers finish cleanly.
+      const windowed = history.slice(-12)
       const reply = await completeWithLLM({
         ...activeProvider(),
         system: systemOverride ?? speakingCoachSystemPrompt(current.profile),
-        messages: history.map((m) => ({ role: m.role, content: m.content })),
-        maxTokens: 1500,
+        messages: windowed.map((m) => ({ role: m.role, content: m.content })),
+        maxTokens: 2200,
       })
+      const text = reply.trim()
+      if (!text) {
+        throw new Error("코치 응답이 비어 있습니다. 다시 전송해 주세요.")
+      }
       update("speakingChat", [
         ...history,
-        { role: "assistant" as const, content: reply, createdAt: new Date().toISOString() },
+        { role: "assistant" as const, content: text, createdAt: new Date().toISOString() },
       ])
     },
     [activeProvider, update],
   )
+
+  const clearSpeakingChat = useCallback(() => {
+    update("speakingChat", [])
+  }, [update])
 
   /** Lightweight chat used inside a session speaking-mission (does not pollute main chat). */
   const sendSessionSpeaking = useCallback(
@@ -552,6 +679,7 @@ export function useAppData() {
     generateDailyPlan,
     generateGrammar,
     generateImmersion,
+    toggleImmersionSlot,
     generateProgressReport,
     generateVocabBatch,
     ensureTodaySession,
@@ -562,6 +690,7 @@ export function useAppData() {
     runLaunchAutomation,
     reviewWord,
     sendSpeakingMessage,
+    clearSpeakingChat,
     sendSessionSpeaking,
     logToday,
     exportBackup,

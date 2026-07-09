@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { extractJsonSlice, parseModelJson, parseModelJsonWithRepair, stripCodeFences } from "./json"
+import {
+  extractJsonSlice,
+  normalizeJsonText,
+  parseModelJson,
+  parseModelJsonWithRepair,
+  repairTruncatedJson,
+  stripCodeFences,
+} from "./json"
 
 describe("stripCodeFences", () => {
   it("removes a ```json fence", () => {
@@ -27,6 +34,22 @@ describe("extractJsonSlice", () => {
   })
 })
 
+describe("normalizeJsonText", () => {
+  it("strips trailing commas and smart quotes", () => {
+    const raw = '{\n  "a": 1,\n  "b": “hello”,\n}'
+    expect(JSON.parse(normalizeJsonText(raw))).toEqual({ a: 1, b: "hello" })
+  })
+})
+
+describe("repairTruncatedJson", () => {
+  it("closes a truncated array of objects", () => {
+    const raw = '[{"title":"A","explanation":"x"},{"title":"B"'
+    const fixed = repairTruncatedJson(raw)
+    const parsed = JSON.parse(fixed) as unknown
+    expect(Array.isArray(parsed)).toBe(true)
+  })
+})
+
 describe("parseModelJson", () => {
   it("parses a fenced JSON array", () => {
     expect(parseModelJson('```json\n[{"word":"hi"}]\n```')).toEqual([{ word: "hi" }])
@@ -34,6 +57,22 @@ describe("parseModelJson", () => {
 
   it("parses JSON preceded by prose", () => {
     expect(parseModelJson("결과: [1, 2, 3]")).toEqual([1, 2, 3])
+  })
+
+  it("recovers trailing-comma grammar-like payloads", () => {
+    const raw = `[
+      {
+        "title": "Present",
+        "explanation": "습관",
+        "examples": ["I work",],
+        "exercises": [
+          {"type": "multiple-choice", "prompt": "I __", "options": ["a","b",], "answer": "a",}
+        ],
+      },
+    ]`
+    const parsed = parseModelJson<{ title: string; exercises: { answer: string }[] }[]>(raw)
+    expect(parsed[0]?.title).toBe("Present")
+    expect(parsed[0]?.exercises[0]?.answer).toBe("a")
   })
 
   it("throws a descriptive error on malformed JSON", () => {

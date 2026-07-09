@@ -22,8 +22,8 @@ export function Grammar({
     <div className="screen">
       <h1>실전 문법 마스터</h1>
       <p className="subtitle">
-        이론보다 실전에서 바로 쓰는 핵심 패턴 8가지를 퀴즈로 직접 풀어봅니다 (한 번 생성하면 계속
-        무료로 반복 연습 가능).
+        실전에서 바로 쓰는 핵심 패턴 5가지를 퀴즈로 풀어봅니다. 한 번 생성하면 토큰 없이 반복 연습할
+        수 있습니다.
       </p>
 
       <div className="generated-panel-actions">

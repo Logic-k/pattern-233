@@ -59,6 +59,12 @@ export function migrate(raw: RawStore): AppData {
           }
         }
         break
+      case 4:
+        // v4 -> v5: structured immersion plan cards.
+        if (merged.immersionPlan == null) {
+          merged.immersionPlan = null
+        }
+        break
       default:
         break
     }

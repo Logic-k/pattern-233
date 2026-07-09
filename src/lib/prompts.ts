@@ -10,6 +10,7 @@ export function systemPrompt(): string {
 
 export function curriculumPrompt(profile: LearnerProfile): string {
   const months = profile.durationMonths
+  const totalWeeks = months * 4
   const milestones = Array.from({ length: months }, (_, i) => `${i + 1}개월`).join("/")
   return `세계적인 언어학자 역할을 맡아주세요.
 제가 ${profile.targetLanguage}를 ${months}개월 안에 자연스럽게 회화할 수 있도록 완전한 학습 시스템을 설계해주세요.
@@ -26,7 +27,22 @@ export function curriculumPrompt(profile: LearnerProfile): string {
 먼저 현재 실력, 하루 학습 가능 시간, 목표, 학습 환경을 분석한 뒤, 말하기, 듣기, 어휘, 문법, 읽기, 쓰기,
 발음, 문화 이해까지 모두 포함한 일일 학습 시스템을 만들어주세요.
 반복 훈련, 루틴, 간격 반복 학습(Spaced Repetition), 피드백 시스템도 함께 설계해주세요.
-${milestones} 마일스톤과 주차별 로드맵을 표로 정리해주세요.`
+${milestones} 마일스톤과 주차별 로드맵을 표로 정리해주세요.
+
+반드시 아래 JSON 객체 형식으로만 응답하세요 (설명 문구, 코드블록 표시 없이 순수 JSON만):
+{
+  "markdown": "학습자가 읽을 전체 커리큘럼 마크다운 본문 (제목/목록/표 포함)",
+  "weeks": [
+    {
+      "week": 1,
+      "theme": "이번 주 주제 (짧게)",
+      "grammarFocus": ["문법1", "문법2"],
+      "vocabDomains": ["어휘 영역1"],
+      "speakingGoal": "이번 주 말하기 목표 한 문장"
+    }
+  ]
+}
+weeks 배열은 총 ${totalWeeks}주(약 ${months}개월 × 4주)를 week 1..${totalWeeks} 순서로 모두 채우세요.`
 }
 
 export function dailyTrainingPrompt(profile: LearnerProfile): string {
@@ -46,17 +62,76 @@ export function vocabGenerationPrompt(
   profile: LearnerProfile,
   startRank: number,
   count: number,
+  existingWords: string[] = [],
 ): string {
+  const avoid =
+    existingWords.length > 0
+      ? `\n이미 학습 중인 단어 목록(절대 중복 생성 금지): ${existingWords.slice(0, 200).join(", ")}`
+      : ""
   return `기억력 전문가이자 언어학자 역할을 맡아주세요.
 ${profile.targetLanguage}에서 가장 자주 사용되는 핵심 단어 중 중요도 순위 ${startRank}위부터
 ${startRank + count - 1}위까지 ${count}개를 학습할 수 있는 카드 데이터를 만들어주세요.
 
 학습자 수준: ${LEVEL_LABELS[profile.currentLevel]}, 모국어: ${profile.nativeLanguage}
+${avoid}
 
 단어를 개별적으로 외우는 것이 아니라 실제 대화에서 사용할 수 있도록, 각 단어마다 실제 문맥에서
 쓰이는 자연스러운 예문을 함께 제공해주세요.
 반드시 아래 JSON 배열 형식으로만 응답하세요 (설명 문구, 코드블록 표시 없이 순수 JSON만):
 [{"word": "단어", "meaning": "${profile.nativeLanguage}로 된 뜻", "example": "${profile.targetLanguage} 예문 (뜻: 한국어 해석)"}]`
+}
+
+export function dailySessionPrompt(
+  profile: LearnerProfile,
+  week: number,
+  weekPlan: {
+    theme: string
+    grammarFocus: string[]
+    vocabDomains: string[]
+    speakingGoal: string
+  },
+  dueCount: number,
+  newCount: number,
+): string {
+  return `최고 수준의 언어 코치 역할을 맡아주세요.
+오늘 ${profile.targetLanguage} 학습 세션에 쓸 콘텐츠 번들을 JSON으로만 만들어주세요.
+
+[학습자]
+- 수준: ${LEVEL_LABELS[profile.currentLevel]}
+- 목표: ${profile.goal}
+- 관심사: ${profile.interests}
+- 하루 가능 시간: ${profile.dailyMinutes}분
+
+[오늘 커리큘럼 주차]
+- ${week}주차 주제: ${weekPlan.theme}
+- 문법 포커스: ${weekPlan.grammarFocus.join(", ") || "자유"}
+- 어휘 영역: ${weekPlan.vocabDomains.join(", ") || "일반"}
+- 말하기 목표: ${weekPlan.speakingGoal}
+
+[로컬 큐 상태]
+- 오늘 복습 예정 단어 약 ${dueCount}개
+- 새 단어 목표 ${newCount}개
+(SRS 복습/새 단어 카드 자체는 로컬 데이터가 담당하므로 만들지 마세요)
+
+다음 필드만 채운 JSON 객체로만 응답하세요 (마크다운/코드블록/설명 없이 순수 JSON):
+{
+  "shadowing": [
+    {"text": "목표언어 문장", "translation": "한국어 뜻"}
+  ],
+  "listeningText": "받아쓰기용 목표언어 짧은 문장 1~2개",
+  "grammar": {
+    "title": "오늘 패턴 이름",
+    "explanation": "1문장 한국어 설명",
+    "examples": ["예문1", "예문2"],
+    "exercises": [
+      {"type": "multiple-choice", "prompt": "문제", "options": ["a","b","c","d"], "answer": "정답", "explanation": "해설"},
+      {"type": "fill-blank", "prompt": "빈칸이 ____ 포함된 문장", "answer": "정답", "explanation": "해설"}
+    ]
+  },
+  "speakingMission": "오늘 말하기 미션 1문장 (상황 포함)",
+  "targetWords": ["미션에서 쓸 목표 단어1", "단어2"]
+}
+shadowing은 수준에 맞는 문장 4~6개, grammar.exercises는 반드시 객관식 1 + 빈칸 1을 포함하세요.`
 }
 
 export function speakingCoachSystemPrompt(profile: LearnerProfile): string {

@@ -618,3 +618,172 @@ label {
   font-size: 14px;
   line-height: 1.7;
 }
+
+/* --- Session engine (Phase 1) --- */
+
+.session-hub-card {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 20px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 12%, var(--bg-elevated)),
+    var(--bg-elevated)
+  );
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 22px 24px;
+  margin-bottom: 24px;
+  align-items: start;
+}
+
+@media (max-width: 800px) {
+  .session-hub-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+.session-hub-main h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.session-start-btn {
+  margin-top: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 12px 22px;
+}
+
+.session-step-list {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.session-step-list.compact {
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 12px 12px 28px;
+}
+
+.session-step-list li.done {
+  color: var(--success);
+}
+
+.session-step-list li.current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.session-progress-bar {
+  margin-bottom: 20px;
+}
+
+.session-progress-meta {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.session-progress-track {
+  height: 6px;
+  background: var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.session-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.session-step h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+
+.session-finish-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  max-width: 480px;
+}
+
+.confidence-row {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+
+.confidence-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 600;
+  padding: 0;
+}
+
+.confidence-btn.active,
+.confidence-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg));
+  color: var(--accent);
+}
+
+.shadow-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px 24px;
+  text-align: center;
+  margin: 16px 0 20px;
+  max-width: 560px;
+}
+
+.shadow-text {
+  font-size: 22px;
+  font-weight: 700;
+  margin: 0 0 10px;
+  line-height: 1.4;
+}
+
+.shadow-translation {
+  color: var(--text-muted);
+  margin: 0;
+  font-size: 14px;
+}
+
+.target-words {
+  font-size: 13px;
+  color: var(--accent);
+  margin: 0 0 12px;
+}
+
+.session-chat {
+  min-height: 220px;
+  max-height: 36vh;
+}
+
+.ghost-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  margin-top: 12px;
+}
+
+.ghost-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: transparent;
+}

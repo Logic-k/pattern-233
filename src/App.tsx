@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { DailyTraining } from "./components/DailyTraining"
 import { Dashboard } from "./components/Dashboard"
 import { Grammar } from "./components/Grammar"
@@ -9,6 +9,7 @@ import { Settings } from "./components/Settings"
 import { Sidebar, type ViewKey } from "./components/Sidebar"
 import { Speaking } from "./components/Speaking"
 import { Vocabulary } from "./components/Vocabulary"
+import { todaySessionKey } from "./lib/session"
 import { useAppData } from "./state/useAppData"
 import { DEFAULT_DURATION_MONTHS } from "./types"
 
@@ -16,22 +17,35 @@ export function App() {
   const {
     data,
     ready,
+    automationRunning,
+    automationError,
     setProvider,
     setProviderSettings,
     saveProfile,
     generateCurriculum,
-    generateDailyPlan,
     generateGrammar,
     generateImmersion,
     generateProgressReport,
     generateVocabBatch,
+    ensureTodaySession,
+    beginSession,
+    recordStepLog,
+    completeSession,
+    runLaunchAutomation,
     reviewWord,
     sendSpeakingMessage,
-    logToday,
+    sendSessionSpeaking,
     exportBackup,
     importBackup,
   } = useAppData()
   const [view, setView] = useState<ViewKey>("dashboard")
+
+  // Launch-hook: prepare today's session + top up vocab once profile is ready.
+  const profileCreatedAt = data.profile?.createdAt
+  useEffect(() => {
+    if (!ready || !profileCreatedAt) return
+    void runLaunchAutomation()
+  }, [ready, profileCreatedAt, runLaunchAutomation])
 
   if (!ready) {
     return <div className="loading-screen">불러오는 중...</div>
@@ -40,6 +54,8 @@ export function App() {
   if (!data.profile) {
     return <Onboarding onSubmit={saveProfile} />
   }
+
+  const todaySession = data.sessions[todaySessionKey()] ?? null
 
   return (
     <div className="app-shell">
@@ -50,10 +66,21 @@ export function App() {
             data={data}
             onNavigate={setView}
             generateCurriculum={generateCurriculum}
+            automationRunning={automationRunning}
+            automationError={automationError}
           />
         )}
         {view === "daily" && (
-          <DailyTraining data={data} generateDailyPlan={generateDailyPlan} logToday={logToday} />
+          <DailyTraining
+            data={data}
+            session={todaySession}
+            ensureTodaySession={ensureTodaySession}
+            beginSession={beginSession}
+            recordStepLog={recordStepLog}
+            completeSession={completeSession}
+            reviewWord={reviewWord}
+            sendSessionSpeaking={sendSessionSpeaking}
+          />
         )}
         {view === "vocab" && (
           <Vocabulary data={data} generateVocabBatch={generateVocabBatch} reviewWord={reviewWord} />
@@ -84,10 +111,14 @@ function DashboardWithGenerate({
   data,
   onNavigate,
   generateCurriculum,
+  automationRunning,
+  automationError,
 }: {
   data: Parameters<typeof Dashboard>[0]["data"]
   onNavigate: (view: ViewKey) => void
   generateCurriculum: () => Promise<void>
+  automationRunning: boolean
+  automationError: string | null
 }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -106,7 +137,12 @@ function DashboardWithGenerate({
 
   return (
     <div>
-      <Dashboard data={data} onNavigate={onNavigate} />
+      <Dashboard
+        data={data}
+        onNavigate={onNavigate}
+        automationRunning={automationRunning}
+        automationError={automationError}
+      />
       <div className="generated-panel-actions dashboard-generate">
         <button type="button" onClick={handleGenerate} disabled={loading}>
           {loading

@@ -28,9 +28,23 @@ export interface LearnerProfile {
 export const DURATION_OPTIONS = [1, 2, 3, 6, 12] as const
 export const DEFAULT_DURATION_MONTHS = 3
 
+/** Machine-readable week plan produced alongside the human-readable curriculum markdown. */
+export interface CurriculumWeek {
+  week: number
+  theme: string
+  grammarFocus: string[]
+  vocabDomains: string[]
+  speakingGoal: string
+}
+
+export interface StructuredCurriculum {
+  weeks: CurriculumWeek[]
+}
+
 export interface CurriculumPlan {
   generatedAt: string
   content: string
+  structured?: StructuredCurriculum
 }
 
 export interface VocabWord {
@@ -91,6 +105,63 @@ export interface GrammarSet {
   patterns: GrammarPattern[]
 }
 
+export type SessionStep =
+  | {
+      id: string
+      kind: "shadowing"
+      sentences: { text: string; translation: string }[]
+    }
+  | { id: string; kind: "srs-review" }
+  | { id: string; kind: "new-vocab"; count: number }
+  | { id: string; kind: "grammar-quiz"; pattern: GrammarPattern }
+  | {
+      id: string
+      kind: "listening"
+      source: "tts-dictation" | "content"
+      text?: string
+      contentId?: string
+    }
+  | {
+      id: string
+      kind: "speaking-mission"
+      mission: string
+      targetWords: string[]
+    }
+
+export interface StepLog {
+  stepId: string
+  seconds: number
+  score?: number
+  /** Extra counters used when building DailyLog (e.g. words reviewed). */
+  meta?: {
+    reviewed?: number
+    learned?: number
+  }
+}
+
+export type SessionStatus = "ready" | "in-progress" | "done"
+
+export interface DailySession {
+  date: string
+  curriculumWeek: number
+  steps: SessionStep[]
+  status: SessionStatus
+  startedAt?: string
+  completedAt?: string
+  stepLogs: StepLog[]
+  currentStepIndex: number
+  /** True when LLM content was skipped (API key missing / network failure). */
+  degraded?: boolean
+}
+
+export interface AutomationLogEntry {
+  jobId: string
+  ranAt: string
+  dateKey: string
+  ok: boolean
+  message?: string
+}
+
 export type LlmProvider = "anthropic" | "openai" | "gemini"
 
 export const PROVIDER_LABELS: Record<LlmProvider, string> = {
@@ -123,9 +194,13 @@ export interface AppData {
   immersionDoc: GeneratedDoc | null
   dailyPlanDoc: GeneratedDoc | null
   progressReport: GeneratedDoc | null
+  /** Date-keyed session history (local YYYY-MM-DD). */
+  sessions: Record<string, DailySession>
+  automationLog: AutomationLogEntry[]
 }
 
-export const CURRENT_SCHEMA_VERSION = 2
+/** Phase 1 adds sessions + automationLog on top of durationMonths (v2). */
+export const CURRENT_SCHEMA_VERSION = 3
 
 export const DEFAULT_APP_DATA: AppData = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -144,4 +219,11 @@ export const DEFAULT_APP_DATA: AppData = {
   immersionDoc: null,
   dailyPlanDoc: null,
   progressReport: null,
+  sessions: {},
+  automationLog: [],
+}
+
+/** Default daily new-word quota used by session engine and vocab top-up. */
+export function dailyNewVocabQuota(dailyMinutes: number): number {
+  return Math.max(5, Math.min(15, Math.round(dailyMinutes / 6)))
 }

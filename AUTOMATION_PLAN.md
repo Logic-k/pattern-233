@@ -199,14 +199,16 @@ Immersion 화면은 "조언 문서" → "오늘의 콘텐츠 큐 + 미션 체크
 
 각 Phase는 독립적으로 완결·배포 가능. Phase 내 순서 준수. **모든 Phase 공통**: `bun run typecheck && bun run lint && bun run test` 통과, 새 순수 로직(session/weakness/json/automation)은 vitest 테스트 필수.
 
-### Phase 0 — 기반 정비 (반나절)
+**진행 상태 (2026-07-09)**: Phase 0 ✅ · Phase 1 ✅ (v0.3.0) · Phase 2–4 대기
+
+### Phase 0 — 기반 정비 (반나절) ✅
 | 작업 | 파일 | 완료 기준 |
 |------|------|-----------|
 | 로컬 날짜 유틸 `localDateKey()` 도입, UTC 사용처 전면 교체 (이슈 ①) | `lib/date.ts`(신규), `useAppData.ts`, `Dashboard.tsx`, `DailyTraining.tsx` | KST 오전 9시 전 시나리오 테스트 통과 |
 | JSON 헬퍼 + repair 재시도 | `lib/json.ts`(신규), `useAppData.ts`의 2개 파싱처 교체 | 코드펜스 응답/불량 JSON 테스트 통과 |
 | 스토어 schemaVersion + 마이그레이션 골격 | `lib/store.ts`, `electron/main.cjs` | 구버전 store.json 로드 시 무손실 마이그레이션 |
 
-### Phase 1 — Daily Session Engine (핵심, 2~3일)
+### Phase 1 — Daily Session Engine (핵심, 2~3일) ✅
 | 작업 | 파일 | 완료 기준 |
 |------|------|-----------|
 | 커리큘럼 이원 생성(md+JSON), 주차 계산 | `prompts.ts`, `types.ts`, `useAppData.ts` | 재생성 시 structured 파싱 성공 |

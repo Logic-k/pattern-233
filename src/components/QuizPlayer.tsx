@@ -1,17 +1,26 @@
 import { useState } from "react"
 import type { QuizQuestion } from "../types"
 
+export interface QuizResult {
+  correct: number
+  total: number
+}
+
 export function QuizPlayer({
   questions,
   onRestart,
+  onComplete,
 }: {
   questions: QuizQuestion[]
   onRestart?: () => void
+  /** Fired once when the learner finishes the last question (summary shown). */
+  onComplete?: (result: QuizResult) => void
 }) {
   const [index, setIndex] = useState(0)
   const [answered, setAnswered] = useState(false)
   const [selected, setSelected] = useState("")
   const [correctCount, setCorrectCount] = useState(0)
+  const [completed, setCompleted] = useState(false)
 
   const question = questions[index]
 
@@ -28,9 +37,18 @@ export function QuizPlayer({
   }
 
   function handleNext() {
+    const nextIndex = index + 1
+    if (nextIndex >= questions.length) {
+      if (!completed) {
+        setCompleted(true)
+        onComplete?.({ correct: correctCount, total: questions.length })
+      }
+      setIndex(nextIndex)
+      return
+    }
     setAnswered(false)
     setSelected("")
-    setIndex((i) => i + 1)
+    setIndex(nextIndex)
   }
 
   function handleRestart() {
@@ -38,6 +56,7 @@ export function QuizPlayer({
     setAnswered(false)
     setSelected("")
     setCorrectCount(0)
+    setCompleted(false)
     onRestart?.()
   }
 
@@ -51,9 +70,11 @@ export function QuizPlayer({
         <p className="quiz-score">
           {correctCount} / {questions.length} 정답
         </p>
-        <button type="button" onClick={handleRestart}>
-          다시 풀기
-        </button>
+        {onRestart && (
+          <button type="button" onClick={handleRestart}>
+            다시 풀기
+          </button>
+        )}
       </div>
     )
   }
@@ -99,7 +120,7 @@ export function QuizPlayer({
 
       {answered && (
         <button type="button" onClick={handleNext}>
-          다음
+          {index + 1 >= questions.length ? "결과 보기" : "다음"}
         </button>
       )}
     </div>

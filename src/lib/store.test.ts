@@ -75,4 +75,26 @@ describe("migrate", () => {
     const result = migrate({ schemaVersion: 2, profile })
     expect(result.profile?.durationMonths).toBe(6)
   })
+
+  it("adds sessions and automationLog when migrating v2 → v3", () => {
+    const result = migrate({ schemaVersion: 2, vocab: [] })
+    expect(result.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
+    expect(result.sessions).toEqual({})
+    expect(result.automationLog).toEqual([])
+  })
+
+  it("preserves existing sessions during v3 migrate", () => {
+    const sessions = {
+      "2026-07-09": {
+        date: "2026-07-09",
+        curriculumWeek: 1,
+        steps: [],
+        status: "ready" as const,
+        stepLogs: [],
+        currentStepIndex: 0,
+      },
+    }
+    const result = migrate({ schemaVersion: 3, sessions })
+    expect(result.sessions).toEqual(sessions)
+  })
 })

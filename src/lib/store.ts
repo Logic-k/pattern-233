@@ -37,6 +37,17 @@ export function migrate(raw: RawStore): AppData {
           merged.profile = { ...merged.profile, durationMonths: DEFAULT_DURATION_MONTHS }
         }
         break
+      case 2:
+        // v2 -> v3: daily session engine + automation log.
+        // DEFAULT_APP_DATA merge already supplies sessions/automationLog;
+        // keep any partial values and ensure shapes are objects/arrays.
+        if (!merged.sessions || typeof merged.sessions !== "object") {
+          merged.sessions = {}
+        }
+        if (!Array.isArray(merged.automationLog)) {
+          merged.automationLog = []
+        }
+        break
       default:
         break
     }

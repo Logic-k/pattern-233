@@ -1,39 +1,61 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  cancelSpeech,
-  evaluatePronunciation,
-  gradeDictation,
-  guessBcp47,
-  listVoices,
-  missingVoiceHint,
-  type RecordingHandle,
-  speakText,
-  startRecording,
-  type TtsProvider,
-} from "../lib/audio"
+  buildExercisesForStep,
+  comboAfter,
+  type ExerciseItem,
+  xpFor,
+  xpFromCounts,
+} from "../lib/exercise"
 import { sessionBudgetFor } from "../lib/session"
+import { playCelebration, playCombo } from "../lib/sfx"
 import { dueWords, newWordsQueue } from "../lib/srs"
-import type {
-  AppData,
-  AudioSettings,
-  ChatMessage,
-  DailySession,
-  SessionStep,
-  StepLog,
-  VocabWord,
-} from "../types"
-import { QuizPlayer } from "./QuizPlayer"
+import type { AppData, DailySession, SessionStep, StepLog } from "../types"
+import {
+  GameHeader,
+  GrammarIntroCard,
+  ListenTypeCard,
+  MatchPairsCard,
+  MissionChatCard,
+  QuizCard,
+  SpeakCard,
+  useTts,
+  VocabIntroCard,
+  WordBankCard,
+} from "./game"
 
 const STEP_LABELS: Record<SessionStep["kind"], string> = {
-  shadowing: "워밍업 쉐도잉",
-  "srs-review": "SRS 복습",
+  shadowing: "따라 말하기",
+  "srs-review": "복습",
   "new-vocab": "새 단어",
-  "grammar-quiz": "문법 퀴즈",
-  listening: "듣기 · 받아쓰기",
+  "grammar-quiz": "문법",
+  listening: "듣기",
   "speaking-mission": "말하기 미션",
 }
 
-const RATES = [0.7, 0.85, 1, 1.1, 1.2] as const
+/** Exercise kinds that are content intros, not judged questions. */
+const INTRO_KINDS = new Set(["vocab-intro", "grammar-intro", "speaking-mission"])
+const INTRO_XP = 5
+
+/**
+ * Per-step exercise queues, keyed by `date:stepId`. Queues are built from the
+ * live vocab state, which mutates as the learner reviews — rebuilding after a
+ * remount (StrictMode, HMR, navigating away and back) would produce a
+ * different/empty queue and falsely auto-complete the step. The cache pins the
+ * queue for the lifetime of the day's session.
+ */
+const stepQueueCache = new Map<string, ExerciseItem[]>()
+
+function cachedExercises(key: string, build: () => ExerciseItem[]): ExerciseItem[] {
+  const hit = stepQueueCache.get(key)
+  if (hit) return hit
+  const built = build()
+  const [date] = key.split(":")
+  for (const k of stepQueueCache.keys()) {
+    if (!k.startsWith(`${date}:`)) stepQueueCache.delete(k)
+  }
+  stepQueueCache.set(key, built)
+  return built
+}
 
 export function SessionPlayer({
   data,
@@ -60,13 +82,15 @@ export function SessionPlayer({
 }) {
   const [preparing, setPreparing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confidence, setConfidence] = useState(3)
+  const [xp, setXp] = useState(0)
+  const [combo, setCombo] = useState(0)
+  const [judged, setJudged] = useState(0)
+  const [firstTryHits, setFirstTryHits] = useState(0)
   const [finished, setFinished] = useState(false)
 
-  const live = session
   const targetLanguage = data.profile?.targetLanguage ?? "영어"
-  const audio = data.audio
-  const openaiKey = data.providers.openai.apiKey
+  const tts = useTts(targetLanguage, data.audio, data.providers.openai.apiKey)
+  const live = session
 
   async function handlePrepare() {
     setPreparing(true)
@@ -80,105 +104,73 @@ export function SessionPlayer({
     }
   }
 
-  function handleStart() {
-    setError(null)
-    const started = onBegin()
-    if (!started) {
-      void handlePrepare()
-    }
-  }
-
   if (!live) {
     return (
-      <div className="screen">
-        <h1>오늘의 학습 세션</h1>
-        <p className="subtitle">
-          앱이 오늘의 세션을 준비합니다. 준비가 끝나면 바로 시작할 수 있습니다.
-        </p>
-        {error && <div className="error-banner">{error}</div>}
-        <button type="button" onClick={handlePrepare} disabled={preparing}>
-          {preparing ? "세션 준비 중..." : "오늘 세션 준비하기"}
-        </button>
+      <div className="screen game-screen">
+        <div className="game-hero">
+          <span className="game-hero-emoji">🌱</span>
+          <h1>오늘의 학습</h1>
+          <p className="subtitle">앱이 오늘의 레슨을 준비합니다. 준비되면 바로 시작해요.</p>
+          {error && <div className="error-banner">{error}</div>}
+          <button
+            type="button"
+            className="game-btn primary big"
+            onClick={() => void handlePrepare()}
+            disabled={preparing}
+          >
+            {preparing ? "레슨 준비 중..." : "오늘 레슨 준비하기"}
+          </button>
+        </div>
       </div>
     )
   }
 
   if (live.status === "done" || finished) {
     return (
-      <div className="screen">
-        <h1>오늘 세션 완료 🎉</h1>
-        <p className="subtitle">
-          {live.curriculumWeek}주차 · {live.steps.length}단계 완료
-          {live.degraded ? " (오프라인/간이 세션)" : ""}
-        </p>
-        {!finished ? (
-          <div className="session-finish-card">
-            <p>오늘 회화 자신감은 어느 정도인가요?</p>
-            <div className="confidence-row">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className={confidence === n ? "confidence-btn active" : "confidence-btn"}
-                  onClick={() => setConfidence(n)}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onCompleteSession(confidence)
-                setFinished(true)
-              }}
-            >
-              기록 저장하고 끝내기
-            </button>
-          </div>
-        ) : (
-          <div className="session-finish-card">
-            <p className="empty-hint">기록이 저장되었습니다. 내일 또 만나요!</p>
-            <div className="stat-grid">
-              {live.stepLogs.map((log) => {
-                const step = live.steps.find((s) => s.id === log.stepId)
-                return (
-                  <div key={log.stepId} className="stat-card">
-                    <span className="stat-value">{Math.round(log.seconds / 60)}분</span>
-                    <span className="stat-label">{step ? STEP_LABELS[step.kind] : log.stepId}</span>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+      <Celebration
+        session={live}
+        xp={xp}
+        judged={judged}
+        firstTryHits={firstTryHits}
+        alreadySaved={finished}
+        onComplete={(confidence) => {
+          onCompleteSession(confidence)
+          setFinished(true)
+        }}
+      />
     )
   }
 
   if (live.status === "ready") {
     return (
-      <div className="screen">
-        <h1>오늘 세션 준비 완료</h1>
-        <p className="subtitle">
-          {live.curriculumWeek}주차 · {live.steps.length}단계
-          {live.estimatedMinutes ? ` · 약 ${live.estimatedMinutes}분` : ""}
-          {live.pace === "micro" || live.pace === "short" ? " · 짧은 루틴" : ""}
-          {live.degraded
-            ? " · API 키 없음/생성 실패로 로컬 복습 세션입니다"
-            : " · AI가 생성한 맞춤 세션"}
-        </p>
-        <ol className="session-step-list">
-          {live.steps.map((step, i) => (
-            <li key={step.id}>
-              {i + 1}. {STEP_LABELS[step.kind]}
-            </li>
-          ))}
-        </ol>
-        {error && <div className="error-banner">{error}</div>}
-        <button type="button" className="session-start-btn" onClick={handleStart}>
-          오늘 세션 시작
-        </button>
+      <div className="screen game-screen">
+        <div className="game-hero">
+          <span className="game-hero-emoji">🚀</span>
+          <h1>오늘 레슨 준비 완료</h1>
+          <p className="subtitle">
+            {live.curriculumWeek}주차
+            {live.estimatedMinutes ? ` · 약 ${live.estimatedMinutes}분` : ""}
+            {live.degraded ? " · 복습 중심 레슨" : ""}
+          </p>
+          <div className="game-step-preview">
+            {live.steps.map((step) => (
+              <span key={step.id} className="game-chip static">
+                {STEP_LABELS[step.kind]}
+              </span>
+            ))}
+          </div>
+          {error && <div className="error-banner">{error}</div>}
+          <button
+            type="button"
+            className="game-btn primary big"
+            onClick={() => {
+              setError(null)
+              if (!onBegin()) void handlePrepare()
+            }}
+          >
+            시작하기
+          </button>
+        </div>
       </div>
     )
   }
@@ -186,682 +178,298 @@ export function SessionPlayer({
   const step = live.steps[live.currentStepIndex]
   if (!step) {
     return (
-      <div className="screen">
-        <h1>세션 오류</h1>
+      <div className="screen game-screen">
         <p className="empty-hint">진행할 단계가 없습니다.</p>
       </div>
     )
   }
 
   return (
-    <div className="screen">
-      <div className="session-progress-bar">
-        <div className="session-progress-meta">
-          단계 {live.currentStepIndex + 1} / {live.steps.length} · {STEP_LABELS[step.kind]}
-        </div>
-        <div className="session-progress-track">
-          <div
-            className="session-progress-fill"
-            style={{
-              width: `${((live.currentStepIndex + 1) / live.steps.length) * 100}%`,
-            }}
-          />
-        </div>
-      </div>
-
-      <StepRunner
-        key={step.id}
-        step={step}
-        vocab={data.vocab}
-        targetLanguage={targetLanguage}
-        audio={audio}
-        openaiKey={openaiKey}
-        dailyMinutes={data.profile?.dailyMinutes ?? live.estimatedMinutes ?? 30}
-        onReviewWord={onReviewWord}
-        onSendSpeaking={onSendSpeaking}
-        onFinish={(log) => onRecordStep(log, true)}
-      />
-    </div>
-  )
-}
-
-function StepRunner({
-  step,
-  vocab,
-  targetLanguage,
-  audio,
-  openaiKey,
-  dailyMinutes,
-  onReviewWord,
-  onSendSpeaking,
-  onFinish,
-}: {
-  step: SessionStep
-  vocab: VocabWord[]
-  targetLanguage: string
-  audio: AudioSettings
-  openaiKey: string
-  dailyMinutes: number
-  onReviewWord: (wordId: string, remembered: boolean) => void
-  onSendSpeaking: (
-    messages: { role: "user" | "assistant"; content: string }[],
-    mission: string,
-    targetWords: string[],
-  ) => Promise<string>
-  onFinish: (log: StepLog) => void
-}) {
-  const startedAt = useRef(Date.now())
-  const budget = sessionBudgetFor(dailyMinutes)
-
-  function secondsElapsed(): number {
-    return Math.max(1, Math.round((Date.now() - startedAt.current) / 1000))
-  }
-
-  function finish(partial: Omit<StepLog, "stepId" | "seconds"> & { seconds?: number } = {}) {
-    onFinish({
-      stepId: step.id,
-      seconds: partial.seconds ?? secondsElapsed(),
-      ...(partial.score !== undefined ? { score: partial.score } : {}),
-      ...(partial.meta ? { meta: partial.meta } : {}),
-    })
-  }
-
-  if (step.kind === "shadowing") {
-    return (
-      <ShadowingStep
-        sentences={step.sentences.slice(0, budget.shadowingSentences)}
-        targetLanguage={targetLanguage}
-        audio={audio}
-        openaiKey={openaiKey}
-        onDone={(score) => finish({ score })}
-      />
-    )
-  }
-  if (step.kind === "srs-review") {
-    return (
-      <VocabFlashStep
-        title="SRS 복습"
-        words={dueWords(vocab, budget.srsLimit)}
-        emptyHint="오늘 복습할 단어가 없습니다. 다음으로 넘어가세요."
-        onReviewWord={onReviewWord}
-        onDone={(reviewed) => finish({ meta: { reviewed } })}
-      />
-    )
-  }
-  if (step.kind === "new-vocab") {
-    return (
-      <VocabFlashStep
-        title="새 단어 학습"
-        words={newWordsQueue(vocab, Math.min(step.count, budget.newVocabCount))}
-        emptyHint="새 단어 큐가 비어 있습니다. 대시보드 자동화 또는 어휘 화면에서 단어를 생성하세요."
-        onReviewWord={onReviewWord}
-        onDone={(learned) => finish({ meta: { learned } })}
-      />
-    )
-  }
-  if (step.kind === "grammar-quiz") {
-    return (
-      <div className="session-step">
-        <h2>{step.pattern.title}</h2>
-        <p className="subtitle">{step.pattern.explanation}</p>
-        <ul className="md-list">
-          {step.pattern.examples.map((ex) => (
-            <li key={ex}>{ex}</li>
-          ))}
-        </ul>
-        <div className="quiz-panel">
-          <QuizPlayer
-            questions={step.pattern.exercises}
-            onComplete={(result) => {
-              const score = result.total > 0 ? Math.round((result.correct / result.total) * 5) : 3
-              finish({ score: Math.max(1, score) })
-            }}
-          />
-        </div>
-      </div>
-    )
-  }
-  if (step.kind === "listening") {
-    return (
-      <ListeningStep
-        text={step.text ?? ""}
-        targetLanguage={targetLanguage}
-        audio={audio}
-        openaiKey={openaiKey}
-        onDone={(score) => finish({ score })}
-      />
-    )
-  }
-  return (
-    <SpeakingMissionStep
-      mission={step.mission}
-      targetWords={step.targetWords}
+    <StepRunner
+      key={step.id}
+      data={data}
+      session={live}
+      step={step}
+      tts={tts}
+      xp={xp}
+      combo={combo}
+      onExerciseJudged={(firstTry, isIntro) => {
+        if (isIntro) {
+          setXp((v) => v + INTRO_XP)
+          return
+        }
+        setJudged((n) => n + 1)
+        if (firstTry) setFirstTryHits((n) => n + 1)
+        setXp((v) => v + xpFor(firstTry, combo))
+        const nextCombo = comboAfter(firstTry, combo)
+        if (nextCombo > 0 && nextCombo % 5 === 0) playCombo()
+        setCombo(nextCombo)
+      }}
+      onReviewWord={onReviewWord}
       onSendSpeaking={onSendSpeaking}
-      onDone={() => finish({})}
+      onStepDone={(log) => onRecordStep(log, true)}
     />
   )
 }
 
-function useTtsControls(targetLanguage: string, audio: AudioSettings, openaiKey: string) {
-  const lang = useMemo(() => guessBcp47(targetLanguage), [targetLanguage])
-  const [rate, setRate] = useState(1)
-  const [playing, setPlaying] = useState(false)
-  const [voiceHint, setVoiceHint] = useState<string | null>(null)
-  const [ttsError, setTtsError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const refresh = () => setVoiceHint(missingVoiceHint(lang, listVoices()))
-    refresh()
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      window.speechSynthesis.onvoiceschanged = refresh
-    }
-    return () => {
-      cancelSpeech()
-      if (typeof window !== "undefined" && window.speechSynthesis) {
-        window.speechSynthesis.onvoiceschanged = null
-      }
-    }
-  }, [lang])
-
-  async function play(text: string) {
-    if (!text.trim()) return
-    setPlaying(true)
-    setTtsError(null)
-    try {
-      await speakText(text, {
-        provider: audio.ttsProvider as TtsProvider,
-        lang,
-        rate,
-        openaiApiKey: openaiKey,
-      })
-    } catch (err) {
-      setTtsError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setPlaying(false)
-    }
-  }
-
-  function stop() {
-    cancelSpeech()
-    setPlaying(false)
-  }
-
-  return { lang, rate, setRate, playing, voiceHint, ttsError, play, stop }
-}
-
-function TtsToolbar({
-  rate,
-  setRate,
-  playing,
-  onPlay,
-  onStop,
-  voiceHint,
-  ttsError,
-  playLabel = "재생",
-}: {
-  rate: number
-  setRate: (n: number) => void
-  playing: boolean
-  onPlay: () => void
-  onStop: () => void
-  voiceHint: string | null
-  ttsError: string | null
-  playLabel?: string
-}) {
-  return (
-    <div className="tts-toolbar">
-      <div className="tts-controls">
-        <button type="button" onClick={onPlay} disabled={playing}>
-          {playing ? "재생 중..." : playLabel}
-        </button>
-        <button type="button" className="ghost-btn tight" onClick={onStop} disabled={!playing}>
-          중지
-        </button>
-        <label className="rate-label">
-          속도
-          <select value={rate} onChange={(e) => setRate(Number(e.target.value))}>
-            {RATES.map((r) => (
-              <option key={r} value={r}>
-                {r.toFixed(2)}x
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {voiceHint && <p className="audio-hint">{voiceHint}</p>}
-      {ttsError && <div className="error-banner">{ttsError}</div>}
-    </div>
-  )
-}
-
-function ShadowingStep({
-  sentences,
-  targetLanguage,
-  audio,
-  openaiKey,
-  onDone,
-}: {
-  sentences: { text: string; translation: string }[]
-  targetLanguage: string
-  audio: AudioSettings
-  openaiKey: string
-  onDone: (score: number) => void
-}) {
-  const [index, setIndex] = useState(0)
-  const [ratings, setRatings] = useState<number[]>([])
-  const [recording, setRecording] = useState(false)
-  const [analyzing, setAnalyzing] = useState(false)
-  const [feedback, setFeedback] = useState<{
-    score: number
-    transcript?: string
-    tip?: string
-    source: "stt" | "self"
-  } | null>(null)
-  const [recordError, setRecordError] = useState<string | null>(null)
-  const recorderRef = useRef<RecordingHandle | null>(null)
-  const tts = useTtsControls(targetLanguage, audio, openaiKey)
-  const current = sentences[index]
-  const sentenceText = current?.text ?? ""
-  const sttAvailable = audio.sttEnabled && !!openaiKey && !!window.api?.stt
-
-  // Reset per-sentence recording state when the learner advances.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed on sentence index
-  useEffect(() => {
-    setFeedback(null)
-    setRecordError(null)
-    recorderRef.current?.cancel()
-    recorderRef.current = null
-    setRecording(false)
-  }, [index])
-
-  if (!current) {
-    const avg =
-      ratings.length > 0 ? Math.round(ratings.reduce((a, b) => a + b, 0) / ratings.length) : 3
-    return (
-      <div className="session-step">
-        <h2>쉐도잉 완료</h2>
-        <p className="subtitle">평균 발음 점수: {avg}/5</p>
-        <button type="button" onClick={() => onDone(avg)}>
-          다음 단계
-        </button>
-      </div>
-    )
-  }
-
-  function acceptScore(score: number) {
-    setRatings((r) => [...r, score])
-    setIndex((i) => i + 1)
-  }
-
-  async function toggleRecord() {
-    setRecordError(null)
-    if (recording && recorderRef.current) {
-      setRecording(false)
-      setAnalyzing(true)
-      try {
-        const blob = await recorderRef.current.stop()
-        recorderRef.current = null
-        if (sttAvailable) {
-          const result = await evaluatePronunciation({
-            expected: sentenceText,
-            apiKey: openaiKey,
-            audioBlob: blob,
-            language: tts.lang,
-          })
-          const next: {
-            score: number
-            transcript?: string
-            tip?: string
-            source: "stt" | "self"
-          } = {
-            score: result.score,
-            source: "stt",
-          }
-          if (result.transcript) next.transcript = result.transcript
-          if (result.tip) next.tip = result.tip
-          setFeedback(next)
-        } else {
-          setFeedback({ score: 3, source: "self" })
-          setRecordError(
-            openaiKey
-              ? "STT가 비활성화되어 있습니다. 아래에서 자가 평가하세요."
-              : "OpenAI API 키가 없어 STT를 쓸 수 없습니다. 아래에서 자가 평가하세요.",
-          )
-        }
-      } catch (err) {
-        setRecordError(err instanceof Error ? err.message : String(err))
-        setFeedback({ score: 3, source: "self" })
-      } finally {
-        setAnalyzing(false)
-      }
-      return
-    }
-
-    try {
-      recorderRef.current = await startRecording()
-      setRecording(true)
-      setFeedback(null)
-    } catch (err) {
-      setRecordError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  return (
-    <div className="session-step">
-      <h2>워밍업 쉐도잉</h2>
-      <p className="subtitle">
-        TTS를 듣고 따라 말한 뒤, 녹음하거나 자가 평가하세요. ({index + 1}/{sentences.length})
-      </p>
-      <div className="shadow-card">
-        <p className="shadow-text">{current.text}</p>
-        <p className="shadow-translation">{current.translation}</p>
-      </div>
-
-      <TtsToolbar
-        rate={tts.rate}
-        setRate={tts.setRate}
-        playing={tts.playing}
-        onPlay={() => void tts.play(current.text)}
-        onStop={tts.stop}
-        voiceHint={tts.voiceHint}
-        ttsError={tts.ttsError}
-        playLabel="문장 재생"
-      />
-
-      <div className="record-row">
-        <button
-          type="button"
-          className={recording ? "danger" : undefined}
-          onClick={() => void toggleRecord()}
-          disabled={analyzing}
-        >
-          {analyzing ? "분석 중..." : recording ? "녹음 중지 · 채점" : "녹음하며 따라 말하기"}
-        </button>
-        {sttAvailable && <span className="audio-badge">STT 활성</span>}
-      </div>
-      {recordError && <div className="error-banner">{recordError}</div>}
-
-      {feedback?.source === "stt" && (
-        <div className="quiz-feedback correct">
-          <p>
-            STT 점수: {feedback.score}/5
-            {feedback.transcript ? ` · 인식: “${feedback.transcript}”` : ""}
-          </p>
-          {feedback.tip && <p className="quiz-explanation">{feedback.tip}</p>}
-          <button type="button" onClick={() => acceptScore(feedback.score)}>
-            다음 문장
-          </button>
-        </div>
-      )}
-
-      <p className="subtitle">발음 자가 평가 (STT 없을 때 또는 재평가)</p>
-      <div className="confidence-row">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <button key={n} type="button" className="confidence-btn" onClick={() => acceptScore(n)}>
-            {n}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function VocabFlashStep({
-  title,
-  words,
-  emptyHint,
+function StepRunner({
+  data,
+  session,
+  step,
+  tts,
+  xp,
+  combo,
+  onExerciseJudged,
   onReviewWord,
-  onDone,
-}: {
-  title: string
-  words: VocabWord[]
-  emptyHint: string
-  onReviewWord: (wordId: string, remembered: boolean) => void
-  onDone: (count: number) => void
-}) {
-  const [queue, setQueue] = useState(words)
-  const [showAnswer, setShowAnswer] = useState(false)
-  const [doneCount, setDoneCount] = useState(0)
-  const current = queue[0]
-
-  if (!current) {
-    return (
-      <div className="session-step">
-        <h2>{title}</h2>
-        <p className="empty-hint">{emptyHint}</p>
-        <p className="subtitle">처리한 단어: {doneCount}개</p>
-        <button type="button" onClick={() => onDone(doneCount)}>
-          다음 단계
-        </button>
-      </div>
-    )
-  }
-
-  function answer(remembered: boolean) {
-    if (!current) return
-    onReviewWord(current.id, remembered)
-    setDoneCount((c) => c + 1)
-    setShowAnswer(false)
-    setQueue((q) => q.slice(1))
-  }
-
-  return (
-    <div className="session-step">
-      <h2>{title}</h2>
-      <p className="subtitle">
-        남은 {queue.length}개 · 완료 {doneCount}개
-      </p>
-      <div className="flashcard">
-        <div className="flashcard-rank">#{current.rank}</div>
-        <div className="flashcard-word">{current.word}</div>
-        {showAnswer ? (
-          <div className="flashcard-answer">
-            <p className="flashcard-meaning">{current.meaning}</p>
-            <p className="flashcard-example">{current.example}</p>
-            <div className="flashcard-actions">
-              <button type="button" className="danger" onClick={() => answer(false)}>
-                기억 안 남
-              </button>
-              <button type="button" className="success" onClick={() => answer(true)}>
-                기억함
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button type="button" onClick={() => setShowAnswer(true)}>
-            뜻 확인하기
-          </button>
-        )}
-      </div>
-      <button type="button" className="ghost-btn" onClick={() => onDone(doneCount)}>
-        이 단계 건너뛰기
-      </button>
-    </div>
-  )
-}
-
-function ListeningStep({
-  text,
-  targetLanguage,
-  audio,
-  openaiKey,
-  onDone,
-}: {
-  text: string
-  targetLanguage: string
-  audio: AudioSettings
-  openaiKey: string
-  onDone: (score: number) => void
-}) {
-  const [revealed, setRevealed] = useState(false)
-  const [attempt, setAttempt] = useState("")
-  const [score, setScore] = useState<number | null>(null)
-  const tts = useTtsControls(targetLanguage, audio, openaiKey)
-
-  function grade() {
-    setScore(gradeDictation(text, attempt))
-  }
-
-  return (
-    <div className="session-step">
-      <h2>듣기 · 받아쓰기</h2>
-      <p className="subtitle">
-        TTS로 문장을 들은 뒤 받아 적어 보세요. 원문은 힌트로 열 수 있습니다.
-      </p>
-
-      <TtsToolbar
-        rate={tts.rate}
-        setRate={tts.setRate}
-        playing={tts.playing}
-        onPlay={() => void tts.play(text)}
-        onStop={tts.stop}
-        voiceHint={tts.voiceHint}
-        ttsError={tts.ttsError}
-        playLabel="다시 듣기"
-      />
-
-      {!revealed ? (
-        <>
-          <button type="button" className="ghost-btn" onClick={() => setRevealed(true)}>
-            원문 힌트 보기
-          </button>
-          <label className="notes-field">
-            받아쓰기
-            <textarea
-              rows={3}
-              value={attempt}
-              onChange={(e) => setAttempt(e.target.value)}
-              placeholder="들은 내용을 입력하세요"
-            />
-          </label>
-          <button type="button" onClick={grade} disabled={!attempt.trim()}>
-            채점하기
-          </button>
-        </>
-      ) : (
-        <div className="shadow-card">
-          <p className="shadow-text">{text}</p>
-        </div>
-      )}
-      {score !== null && (
-        <div className="quiz-feedback correct">
-          <p>
-            점수: {score}/5 · 정답: {text}
-          </p>
-          <button type="button" onClick={() => onDone(score)}>
-            다음 단계
-          </button>
-        </div>
-      )}
-      {score === null && revealed && (
-        <button type="button" className="ghost-btn" onClick={() => onDone(3)}>
-          그냥 넘어가기
-        </button>
-      )}
-    </div>
-  )
-}
-
-function SpeakingMissionStep({
-  mission,
-  targetWords,
   onSendSpeaking,
-  onDone,
+  onStepDone,
 }: {
-  mission: string
-  targetWords: string[]
+  data: AppData
+  session: DailySession
+  step: SessionStep
+  tts: ReturnType<typeof useTts>
+  xp: number
+  combo: number
+  onExerciseJudged: (firstTry: boolean, isIntro: boolean) => void
+  onReviewWord: (wordId: string, remembered: boolean) => void
   onSendSpeaking: (
     messages: { role: "user" | "assistant"; content: string }[],
     mission: string,
     targetWords: string[],
   ) => Promise<string>
-  onDone: () => void
+  onStepDone: (log: StepLog) => void
 }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [draft, setDraft] = useState("")
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const startedAt = useRef(Date.now())
+  const resultsRef = useRef<{ firstTry: boolean; judged: boolean }[]>([])
+  // Feed buildDailyLogFromSession's vocab counters (auto-logging).
+  const reviewedRef = useRef(0)
+  const learnedRef = useRef(0)
+  const [index, setIndex] = useState(0)
 
-  const historyForApi = useMemo(
-    () => messages.map((m) => ({ role: m.role, content: m.content })),
-    [messages],
+  const budget = sessionBudgetFor(data.profile?.dailyMinutes ?? session.estimatedMinutes ?? 30)
+
+  // The queue is built once per step per day (module cache) — reviews during
+  // the step mutate data.vocab, and rebuilding would shift or empty the queue.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cache key captures the step identity
+  const exercises = useMemo<ExerciseItem[]>(
+    () =>
+      cachedExercises(`${session.date}:${step.id}`, () =>
+        buildExercisesForStep(step, {
+          // box 0 words belong to the new-vocab intro flow, not review.
+          dueQueue: dueWords(data.vocab, data.vocab.length)
+            .filter((w) => w.box > 0)
+            .slice(0, budget.srsLimit),
+          newQueue: newWordsQueue(data.vocab, budget.newVocabCount),
+          vocabPool: data.vocab,
+          shadowingLimit: budget.shadowingSentences,
+          grammarExerciseLimit: budget.grammarExerciseLimit,
+        }),
+      ),
+    [session.date, step.id],
   )
 
-  async function send() {
-    if (!draft.trim() || sending) return
-    const userMsg: ChatMessage = {
-      role: "user",
-      content: draft.trim(),
-      createdAt: new Date().toISOString(),
+  const current = exercises[index]
+
+  // Empty queue (e.g. no due words) — auto-complete the step.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fires only when the queue empties
+  useEffect(() => {
+    if (exercises.length === 0 || !current) {
+      const results = resultsRef.current
+      const judged = results.filter((r) => r.judged)
+      const ratio = judged.length > 0 ? judged.filter((r) => r.firstTry).length / judged.length : 1
+      onStepDone({
+        stepId: step.id,
+        seconds: Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)),
+        score: Math.max(1, Math.round(ratio * 5)),
+        meta: {
+          exercises: results.length,
+          firstTry: judged.filter((r) => r.firstTry).length,
+          reviewed: reviewedRef.current,
+          learned: learnedRef.current,
+        },
+      })
     }
-    const next = [...messages, userMsg]
-    setMessages(next)
-    setDraft("")
-    setSending(true)
-    setError(null)
-    try {
-      const reply = await onSendSpeaking(
-        next.map((m) => ({ role: m.role, content: m.content })),
-        mission,
-        targetWords,
-      )
-      setMessages((m) => [
-        ...m,
-        { role: "assistant", content: reply, createdAt: new Date().toISOString() },
-      ])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSending(false)
-    }
+  }, [current, exercises.length])
+
+  if (!current) return null
+
+  const sessionProgress =
+    (session.currentStepIndex + index / Math.max(1, exercises.length)) /
+    Math.max(1, session.steps.length)
+
+  function advance(firstTry: boolean) {
+    const isIntro = current ? INTRO_KINDS.has(current.type) : false
+    if (current?.type === "vocab-intro") learnedRef.current += 1
+    resultsRef.current.push({ firstTry, judged: !isIntro })
+    onExerciseJudged(firstTry, isIntro)
+    setIndex((i) => i + 1)
   }
 
+  const shadowingTexts =
+    step.kind === "shadowing" ? step.sentences.map((s) => s.text) : data.vocab.map((w) => w.word)
+
   return (
-    <div className="session-step">
-      <h2>말하기 미션</h2>
-      <p className="subtitle">{mission}</p>
-      {targetWords.length > 0 && (
-        <p className="target-words">유도 단어: {targetWords.join(" · ")}</p>
+    <div className="screen game-screen">
+      <GameHeader progress={sessionProgress} xp={xp} combo={combo} label={STEP_LABELS[step.kind]} />
+      {current.type === "word-bank" && (
+        <WordBankCard
+          key={index}
+          sentence={current.sentence}
+          translation={current.translation}
+          distractors={shadowingTexts.filter((t) => t !== current.sentence).slice(0, 2)}
+          tts={tts}
+          onResult={advance}
+        />
       )}
-      <div className="chat-window session-chat">
-        {messages.length === 0 && (
-          <p className="empty-hint">미션 상황에서 목표 언어로 먼저 말해보세요.</p>
-        )}
-        {messages.map((msg, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: timestamps can collide
-          <div key={`${msg.createdAt}-${i}`} className={`chat-bubble ${msg.role}`}>
-            {msg.content}
-          </div>
-        ))}
-        {sending && <div className="chat-bubble assistant">코치가 답변 중...</div>}
-      </div>
-      {error && <div className="error-banner">{error}</div>}
-      <div className="chat-input">
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="목표 언어로 입력..."
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void send()
+      {current.type === "speak" && (
+        <SpeakCard
+          key={index}
+          text={current.text}
+          translation={current.translation}
+          tts={tts}
+          sttEnabled={data.audio.sttEnabled}
+          openaiKey={data.providers.openai.apiKey}
+          onResult={advance}
+        />
+      )}
+      {current.type === "match-pairs" && (
+        <MatchPairsCard
+          key={index}
+          pairs={current.pairs}
+          tts={tts}
+          onPairResult={(wordId, firstTry) => {
+            reviewedRef.current += 1
+            onReviewWord(wordId, firstTry)
+          }}
+          onResult={advance}
+        />
+      )}
+      {current.type === "vocab-intro" && (
+        <VocabIntroCard key={index} word={current.word} tts={tts} onResult={advance} />
+      )}
+      {current.type === "quiz" && (
+        <QuizCard
+          key={index}
+          question={current.question}
+          context={current.context}
+          tts={tts}
+          onResult={(firstTry) => {
+            // A meaning quiz right after a vocab intro doubles as that word's
+            // first SRS touch.
+            const wordId = current.question.id.startsWith("mc-")
+              ? current.question.id.slice(3)
+              : null
+            if (wordId && data.vocab.some((w) => w.id === wordId && w.box === 0)) {
+              onReviewWord(wordId, firstTry)
+            }
+            advance(firstTry)
           }}
         />
-        <button type="button" onClick={() => void send()} disabled={sending}>
-          전송
-        </button>
-      </div>
-      <button
-        type="button"
-        className="session-start-btn"
-        onClick={onDone}
-        disabled={historyForApi.length === 0 && !error}
-      >
-        미션 마치고 다음
-      </button>
-      {historyForApi.length === 0 && (
-        <button type="button" className="ghost-btn" onClick={onDone}>
-          API 없이 건너뛰기
-        </button>
       )}
+      {current.type === "grammar-intro" && (
+        <GrammarIntroCard key={index} pattern={current.pattern} tts={tts} onResult={advance} />
+      )}
+      {current.type === "listen-type" && (
+        <ListenTypeCard key={index} text={current.text} tts={tts} onResult={advance} />
+      )}
+      {current.type === "speaking-mission" && (
+        <MissionChatCard
+          key={index}
+          mission={current.mission}
+          targetWords={current.targetWords}
+          onSendSpeaking={onSendSpeaking}
+          onResult={advance}
+        />
+      )}
+    </div>
+  )
+}
+
+const CONFIDENCE_EMOJI: { value: number; emoji: string; label: string }[] = [
+  { value: 1, emoji: "😫", label: "어려웠어요" },
+  { value: 2, emoji: "😕", label: "아직 헷갈려요" },
+  { value: 3, emoji: "🙂", label: "괜찮았어요" },
+  { value: 4, emoji: "😄", label: "자신 있어요" },
+  { value: 5, emoji: "🤩", label: "완벽해요" },
+]
+
+function Celebration({
+  session,
+  xp,
+  judged,
+  firstTryHits,
+  alreadySaved,
+  onComplete,
+}: {
+  session: DailySession
+  xp: number
+  judged: number
+  firstTryHits: number
+  alreadySaved: boolean
+  onComplete: (confidence: number) => void
+}) {
+  const [saved, setSaved] = useState(alreadySaved)
+
+  useEffect(() => {
+    playCelebration()
+  }, [])
+
+  const totalSeconds = session.stepLogs.reduce((n, l) => n + l.seconds, 0)
+  const minutes = Math.max(1, Math.round(totalSeconds / 60))
+  const accuracy = judged > 0 ? Math.round((firstTryHits / judged) * 100) : null
+  const sessionXp =
+    xp > 0
+      ? xp
+      : session.stepLogs.reduce(
+          (n, l) => n + xpFromCounts(l.meta?.exercises ?? 0, l.meta?.firstTry ?? 0),
+          0,
+        )
+
+  return (
+    <div className="screen game-screen">
+      <div className="game-hero celebration">
+        <span className="game-hero-emoji">🏆</span>
+        <h1>레슨 완료!</h1>
+        <div className="game-result-row">
+          <div className="game-result-card xp">
+            <span className="game-result-value">⚡ {sessionXp}</span>
+            <span className="game-result-label">XP</span>
+          </div>
+          {accuracy !== null && (
+            <div className="game-result-card accuracy">
+              <span className="game-result-value">🎯 {accuracy}%</span>
+              <span className="game-result-label">정확도</span>
+            </div>
+          )}
+          <div className="game-result-card time">
+            <span className="game-result-value">⏱ {minutes}분</span>
+            <span className="game-result-label">학습 시간</span>
+          </div>
+        </div>
+        {!saved ? (
+          <div className="game-confidence">
+            <p className="subtitle">오늘 말하기, 어땠어요?</p>
+            <div className="game-confidence-row">
+              {CONFIDENCE_EMOJI.map((c) => (
+                <button
+                  type="button"
+                  key={c.value}
+                  className="game-emoji-btn"
+                  title={c.label}
+                  onClick={() => {
+                    onComplete(c.value)
+                    setSaved(true)
+                  }}
+                >
+                  {c.emoji}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="subtitle">기록 완료! 내일 또 만나요 🌙</p>
+        )}
+      </div>
     </div>
   )
 }

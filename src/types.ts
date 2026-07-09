@@ -158,6 +158,10 @@ export interface StepLog {
   meta?: {
     reviewed?: number
     learned?: number
+    /** Game exercises answered in this step. */
+    exercises?: number
+    /** Exercises answered correctly on the first try. */
+    firstTry?: number
   }
 }
 

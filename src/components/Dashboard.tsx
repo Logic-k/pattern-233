@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { localDateKey } from "../lib/date"
+import { xpFromCounts } from "../lib/exercise"
 import { sessionBudgetFor, weekPlanFor } from "../lib/session"
 import { dueWords, newWordsQueue } from "../lib/srs"
 import type { AppData, DailySession } from "../types"
@@ -33,6 +34,20 @@ export function Dashboard({
     }
     return count
   }, [data.dailyLogs])
+
+  const totalXp = useMemo(
+    () =>
+      Object.values(data.sessions).reduce(
+        (sum, s) =>
+          sum +
+          s.stepLogs.reduce(
+            (n, l) => n + xpFromCounts(l.meta?.exercises ?? 0, l.meta?.firstTry ?? 0),
+            0,
+          ),
+        0,
+      ),
+    [data.sessions],
+  )
 
   const weekPlan = useMemo(() => {
     if (!todaySession) return null
@@ -111,7 +126,7 @@ export function Dashboard({
                       : undefined
                 }
               >
-                {i + 1}. {stepKindLabel(step.kind)}
+                {stepKindLabel(step.kind)}
               </li>
             ))}
           </ol>
@@ -119,21 +134,21 @@ export function Dashboard({
       </div>
 
       <div className="stat-grid">
-        <div className="stat-card">
-          <span className="stat-value">{streak}</span>
-          <span className="stat-label">연속 학습일 (streak)</span>
+        <div className={streak > 0 ? "stat-card streak lit" : "stat-card streak"}>
+          <span className="stat-value">🔥 {streak}</span>
+          <span className="stat-label">연속 학습일</span>
+        </div>
+        <div className="stat-card xp">
+          <span className="stat-value">⚡ {totalXp}</span>
+          <span className="stat-label">누적 XP</span>
         </div>
         <div className="stat-card">
           <span className="stat-value">{due}</span>
           <span className="stat-label">복습 대기 단어</span>
         </div>
         <div className="stat-card">
-          <span className="stat-value">{fresh}</span>
-          <span className="stat-label">새 단어 대기</span>
-        </div>
-        <div className="stat-card">
           <span className="stat-value">{data.vocab.length}</span>
-          <span className="stat-label">누적 학습 단어</span>
+          <span className="stat-label">누적 학습 단어 (새 단어 {fresh})</span>
         </div>
       </div>
 

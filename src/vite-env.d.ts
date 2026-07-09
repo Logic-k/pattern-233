@@ -31,6 +31,8 @@ interface TtsSynthesizeResult {
 }
 
 interface Window {
+  /** Safari/legacy-Chromium prefixed AudioContext, used by lib/sfx.ts. */
+  webkitAudioContext?: typeof AudioContext
   api?: {
     store: {
       getAll: () => Promise<Record<string, unknown>>

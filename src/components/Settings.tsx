@@ -1,11 +1,13 @@
 import { type ChangeEvent, useState } from "react"
 import { localDateKey } from "../lib/date"
 import {
+  type AudioSettings,
   LEVEL_LABELS,
   type LearnerProfile,
   type LlmProvider,
   PROVIDER_LABELS,
   type ProviderSettings,
+  type TtsProviderSetting,
 } from "../types"
 
 const PROVIDERS = Object.keys(PROVIDER_LABELS) as LlmProvider[]
@@ -29,16 +31,20 @@ export function Settings({
   provider,
   providers,
   profile,
+  audio,
   onSelectProvider,
   onSaveProviderSettings,
+  onSaveAudioSettings,
   onExportBackup,
   onImportBackup,
 }: {
   provider: LlmProvider
   providers: Record<LlmProvider, ProviderSettings>
   profile: LearnerProfile | null
+  audio: AudioSettings
   onSelectProvider: (provider: LlmProvider) => void
   onSaveProviderSettings: (provider: LlmProvider, settings: ProviderSettings) => void
+  onSaveAudioSettings: (audio: AudioSettings) => void
   onExportBackup: () => string
   onImportBackup: (json: string) => Promise<void>
 }) {
@@ -47,6 +53,9 @@ export function Settings({
   const [draftKey, setDraftKey] = useState(current.apiKey)
   const [draftModel, setDraftModel] = useState(current.model)
   const [saved, setSaved] = useState(false)
+  const [audioSaved, setAudioSaved] = useState(false)
+  const [ttsProvider, setTtsProvider] = useState<TtsProviderSetting>(audio.ttsProvider)
+  const [sttEnabled, setSttEnabled] = useState(audio.sttEnabled)
   const [importError, setImportError] = useState<string | null>(null)
   const [importDone, setImportDone] = useState(false)
 
@@ -135,6 +144,49 @@ export function Settings({
           이 제공자로 저장하고 사용
         </button>
         {saved && <span className="saved-badge">저장되었습니다</span>}
+      </div>
+
+      <div className="settings-card">
+        <h2>오디오 · 발음</h2>
+        <p className="subtitle">
+          시스템 TTS는 OS에 설치된 음성을 무료로 사용합니다. OpenAI TTS는 품질이 더 좋지만 API 키가
+          필요하고 동일 문장은 디스크에 캐시됩니다. STT 발음 채점은 OpenAI 키가 있을 때만 동작하며,
+          없으면 자가 평가로 대체됩니다.
+        </p>
+        <label>
+          TTS 엔진
+          <select
+            value={ttsProvider}
+            onChange={(e) => setTtsProvider(e.target.value as TtsProviderSetting)}
+          >
+            <option value="system">시스템 (speechSynthesis, 무료)</option>
+            <option value="openai">OpenAI TTS (캐시, API 키 필요)</option>
+          </select>
+        </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={sttEnabled}
+            onChange={(e) => setSttEnabled(e.target.checked)}
+          />
+          쉐도잉 시 STT 발음 채점 사용 (OpenAI 키 필요)
+        </label>
+        {!providers.openai.apiKey && (ttsProvider === "openai" || sttEnabled) && (
+          <p className="audio-hint">
+            OpenAI 탭에서 API 키를 저장해야 프로바이더 TTS/STT가 활성화됩니다.
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            onSaveAudioSettings({ ttsProvider, sttEnabled })
+            setAudioSaved(true)
+            window.setTimeout(() => setAudioSaved(false), 2000)
+          }}
+        >
+          오디오 설정 저장
+        </button>
+        {audioSaved && <span className="saved-badge">저장되었습니다</span>}
       </div>
 
       <div className="settings-card">

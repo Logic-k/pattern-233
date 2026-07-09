@@ -21,6 +21,7 @@ export function App() {
     automationError,
     setProvider,
     setProviderSettings,
+    setAudioSettings,
     saveProfile,
     generateCurriculum,
     generateGrammar,
@@ -96,8 +97,10 @@ export function App() {
             provider={data.provider}
             providers={data.providers}
             profile={data.profile}
+            audio={data.audio}
             onSelectProvider={setProvider}
             onSaveProviderSettings={setProviderSettings}
+            onSaveAudioSettings={setAudioSettings}
             onExportBackup={exportBackup}
             onImportBackup={importBackup}
           />

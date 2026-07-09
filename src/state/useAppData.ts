@@ -32,6 +32,7 @@ import { dueWords, scheduleAfterReview } from "../lib/srs"
 import { exportSnapshot, loadAppData, parseSnapshot, saveField } from "../lib/store"
 import {
   type AppData,
+  type AudioSettings,
   type AutomationLogEntry,
   type DailyLog,
   type DailySession,
@@ -101,6 +102,8 @@ export function useAppData() {
       return next
     })
   }, [])
+
+  const setAudioSettings = useCallback((audio: AudioSettings) => update("audio", audio), [update])
 
   const saveProfile = useCallback((profile: LearnerProfile) => update("profile", profile), [update])
 
@@ -543,6 +546,7 @@ export function useAppData() {
     automationError,
     setProvider,
     setProviderSettings,
+    setAudioSettings,
     saveProfile,
     generateCurriculum,
     generateDailyPlan,

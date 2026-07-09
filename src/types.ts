@@ -181,6 +181,20 @@ export interface ProviderSettings {
   model: string
 }
 
+export type TtsProviderSetting = "system" | "openai"
+
+export interface AudioSettings {
+  /** system = OS speechSynthesis (free); openai = cached provider TTS. */
+  ttsProvider: TtsProviderSetting
+  /** When true and an OpenAI key exists, shadowing uses STT scoring. */
+  sttEnabled: boolean
+}
+
+export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
+  ttsProvider: "system",
+  sttEnabled: true,
+}
+
 export interface AppData {
   schemaVersion: number
   provider: LlmProvider
@@ -197,10 +211,11 @@ export interface AppData {
   /** Date-keyed session history (local YYYY-MM-DD). */
   sessions: Record<string, DailySession>
   automationLog: AutomationLogEntry[]
+  audio: AudioSettings
 }
 
-/** Phase 1 adds sessions + automationLog on top of durationMonths (v2). */
-export const CURRENT_SCHEMA_VERSION = 3
+/** Phase 2 adds audio settings (TTS/STT) on top of sessions (v3). */
+export const CURRENT_SCHEMA_VERSION = 4
 
 export const DEFAULT_APP_DATA: AppData = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -221,6 +236,7 @@ export const DEFAULT_APP_DATA: AppData = {
   progressReport: null,
   sessions: {},
   automationLog: [],
+  audio: { ...DEFAULT_AUDIO_SETTINGS },
 }
 
 /** Default daily new-word quota used by session engine and vocab top-up. */

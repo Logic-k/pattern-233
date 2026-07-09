@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, safeStorage } = require("electron")
 const path = require("node:path")
 const fs = require("node:fs")
 const https = require("node:https")
+const crypto = require("node:crypto")
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL
 const ENC_PREFIX = "enc:"
@@ -216,6 +217,165 @@ ipcMain.handle("llm:complete", async (_event, args) => {
     throw new Error("API 키가 설정되지 않았습니다. 설정 화면에서 입력해주세요.")
   }
   return callLLM(args)
+})
+
+function audioCacheDir() {
+  return path.join(app.getPath("userData"), "audio")
+}
+
+function audioCacheFile(key) {
+  const hash = crypto.createHash("sha256").update(key).digest("hex")
+  return path.join(audioCacheDir(), `${hash}.mp3`)
+}
+
+function requestBinary(options, body) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(options, (res) => {
+      const chunks = []
+      res.on("data", (chunk) => chunks.push(chunk))
+      res.on("end", () => {
+        resolve({ statusCode: res.statusCode, buffer: Buffer.concat(chunks), headers: res.headers })
+      })
+    })
+    req.on("error", reject)
+    if (body) req.write(body)
+    req.end()
+  })
+}
+
+function buildMultipart(fields, fileField) {
+  const boundary = `----SLT${crypto.randomBytes(12).toString("hex")}`
+  const parts = []
+  for (const [name, value] of Object.entries(fields)) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+        "utf8",
+      ),
+    )
+  }
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${fileField.name}"; filename="${fileField.filename}"\r\nContent-Type: ${fileField.mimeType}\r\n\r\n`,
+      "utf8",
+    ),
+  )
+  parts.push(fileField.buffer)
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"))
+  return { boundary, body: Buffer.concat(parts) }
+}
+
+async function openaiTranscribe({ apiKey, audioBase64, mimeType, language, model }) {
+  const buffer = Buffer.from(audioBase64, "base64")
+  const ext = (mimeType || "").includes("mp4")
+    ? "mp4"
+    : (mimeType || "").includes("mpeg") || (mimeType || "").includes("mp3")
+      ? "mp3"
+      : "webm"
+  const fields = {
+    model: model || "gpt-4o-mini-transcribe",
+  }
+  if (language) {
+    // OpenAI expects ISO-639-1 (e.g. en), not full BCP-47.
+    fields.language = String(language).split("-")[0]
+  }
+  const { boundary, body } = buildMultipart(fields, {
+    name: "file",
+    filename: `recording.${ext}`,
+    mimeType: mimeType || "audio/webm",
+    buffer,
+  })
+  const { statusCode, buffer: resBuf } = await requestBinary(
+    {
+      hostname: "api.openai.com",
+      path: "/v1/audio/transcriptions",
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": `multipart/form-data; boundary=${boundary}`,
+        "content-length": body.length,
+      },
+    },
+    body,
+  )
+  const raw = resBuf.toString("utf8")
+  let data
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    throw new Error(`STT 응답 파싱 실패 (${statusCode})`)
+  }
+  if (statusCode !== 200) {
+    throw new Error(data.error?.message || `OpenAI STT error (${statusCode})`)
+  }
+  return data.text || ""
+}
+
+async function openaiSynthesize({ apiKey, text, model, voice }) {
+  const cacheKey = `${model || "tts-1"}|${voice || "alloy"}|${text}`
+  const file = audioCacheFile(cacheKey)
+  if (fs.existsSync(file)) {
+    return {
+      base64: fs.readFileSync(file).toString("base64"),
+      mimeType: "audio/mpeg",
+      cached: true,
+    }
+  }
+  const body = JSON.stringify({
+    model: model || "tts-1",
+    input: text,
+    voice: voice || "alloy",
+    response_format: "mp3",
+  })
+  const { statusCode, buffer } = await requestBinary(
+    {
+      hostname: "api.openai.com",
+      path: "/v1/audio/speech",
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    },
+    body,
+  )
+  if (statusCode !== 200) {
+    let message = `OpenAI TTS error (${statusCode})`
+    try {
+      message = JSON.parse(buffer.toString("utf8")).error?.message || message
+    } catch {
+      // ignore
+    }
+    throw new Error(message)
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, buffer)
+  return {
+    base64: buffer.toString("base64"),
+    mimeType: "audio/mpeg",
+    cached: false,
+  }
+}
+
+ipcMain.handle("stt:transcribe", async (_event, args) => {
+  if (!args?.apiKey) {
+    throw new Error("STT에는 OpenAI API 키가 필요합니다. 설정에서 OpenAI 키를 입력하세요.")
+  }
+  if (!args.audioBase64) {
+    throw new Error("녹음 데이터가 비어 있습니다.")
+  }
+  return openaiTranscribe(args)
+})
+
+ipcMain.handle("tts:synthesize", async (_event, args) => {
+  if (!args?.apiKey) {
+    throw new Error("프로바이더 TTS에는 OpenAI API 키가 필요합니다.")
+  }
+  if (!args.text?.trim()) {
+    throw new Error("TTS 텍스트가 비어 있습니다.")
+  }
+  return openaiSynthesize(args)
 })
 
 app.whenReady().then(createWindow)

@@ -9,4 +9,10 @@ contextBridge.exposeInMainWorld("api", {
   llm: {
     complete: (args) => ipcRenderer.invoke("llm:complete", args),
   },
+  stt: {
+    transcribe: (args) => ipcRenderer.invoke("stt:transcribe", args),
+  },
+  tts: {
+    synthesize: (args) => ipcRenderer.invoke("tts:synthesize", args),
+  },
 })

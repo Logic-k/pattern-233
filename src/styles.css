@@ -787,3 +787,66 @@ label {
   color: var(--accent);
   background: transparent;
 }
+
+.ghost-btn.tight {
+  margin-top: 0;
+}
+
+.tts-toolbar {
+  margin: 0 0 16px;
+  max-width: 560px;
+}
+
+.tts-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.rate-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+
+.rate-label select {
+  width: auto;
+  min-width: 80px;
+}
+
+.audio-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.record-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.audio-badge {
+  font-size: 11px;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: var(--success);
+  border: 1px solid var(--success);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.checkbox-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+
+.checkbox-row input {
+  width: auto;
+}

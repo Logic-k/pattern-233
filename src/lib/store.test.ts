@@ -97,4 +97,16 @@ describe("migrate", () => {
     const result = migrate({ schemaVersion: 3, sessions })
     expect(result.sessions).toEqual(sessions)
   })
+
+  it("adds default audio settings when migrating v3 → v4", () => {
+    const result = migrate({ schemaVersion: 3 })
+    expect(result.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
+    expect(result.audio).toEqual({ ttsProvider: "system", sttEnabled: true })
+  })
+
+  it("preserves custom audio settings on v4", () => {
+    const audio = { ttsProvider: "openai" as const, sttEnabled: false }
+    const result = migrate({ schemaVersion: 4, audio })
+    expect(result.audio).toEqual(audio)
+  })
 })

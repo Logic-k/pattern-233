@@ -9,6 +9,27 @@ interface LlmCompleteArgs {
   maxTokens?: number | undefined
 }
 
+interface SttTranscribeArgs {
+  apiKey: string
+  audioBase64: string
+  mimeType: string
+  language?: string | undefined
+  model?: string | undefined
+}
+
+interface TtsSynthesizeArgs {
+  apiKey: string
+  text: string
+  model?: string | undefined
+  voice?: string | undefined
+}
+
+interface TtsSynthesizeResult {
+  base64: string
+  mimeType: string
+  cached: boolean
+}
+
 interface Window {
   api?: {
     store: {
@@ -18,6 +39,12 @@ interface Window {
     }
     llm: {
       complete: (args: LlmCompleteArgs) => Promise<string>
+    }
+    stt?: {
+      transcribe: (args: SttTranscribeArgs) => Promise<string>
+    }
+    tts?: {
+      synthesize: (args: TtsSynthesizeArgs) => Promise<TtsSynthesizeResult>
     }
   }
 }

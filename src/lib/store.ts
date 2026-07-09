@@ -48,6 +48,17 @@ export function migrate(raw: RawStore): AppData {
           merged.automationLog = []
         }
         break
+      case 3:
+        // v3 -> v4: audio settings (TTS provider + STT toggle).
+        if (!merged.audio || typeof merged.audio !== "object") {
+          merged.audio = { ...DEFAULT_APP_DATA.audio }
+        } else {
+          merged.audio = {
+            ttsProvider: merged.audio.ttsProvider === "openai" ? "openai" : "system",
+            sttEnabled: merged.audio.sttEnabled !== false,
+          }
+        }
+        break
       default:
         break
     }

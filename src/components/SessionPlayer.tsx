@@ -1,6 +1,26 @@
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import {
+  cancelSpeech,
+  evaluatePronunciation,
+  gradeDictation,
+  guessBcp47,
+  listVoices,
+  missingVoiceHint,
+  type RecordingHandle,
+  speakText,
+  startRecording,
+  type TtsProvider,
+} from "../lib/audio"
 import { dueWords, newWordsQueue } from "../lib/srs"
-import type { AppData, ChatMessage, DailySession, SessionStep, StepLog, VocabWord } from "../types"
+import type {
+  AppData,
+  AudioSettings,
+  ChatMessage,
+  DailySession,
+  SessionStep,
+  StepLog,
+  VocabWord,
+} from "../types"
 import { QuizPlayer } from "./QuizPlayer"
 
 const STEP_LABELS: Record<SessionStep["kind"], string> = {
@@ -11,6 +31,8 @@ const STEP_LABELS: Record<SessionStep["kind"], string> = {
   listening: "듣기 · 받아쓰기",
   "speaking-mission": "말하기 미션",
 }
+
+const RATES = [0.7, 0.85, 1, 1.1, 1.2] as const
 
 export function SessionPlayer({
   data,
@@ -40,8 +62,10 @@ export function SessionPlayer({
   const [confidence, setConfidence] = useState(3)
   const [finished, setFinished] = useState(false)
 
-  // Live session may lag one render behind saves; prefer prop.
   const live = session
+  const targetLanguage = data.profile?.targetLanguage ?? "영어"
+  const audio = data.audio
+  const openaiKey = data.providers.openai.apiKey
 
   async function handlePrepare() {
     setPreparing(true)
@@ -156,7 +180,6 @@ export function SessionPlayer({
     )
   }
 
-  // in-progress
   const step = live.steps[live.currentStepIndex]
   if (!step) {
     return (
@@ -187,6 +210,9 @@ export function SessionPlayer({
         key={step.id}
         step={step}
         vocab={data.vocab}
+        targetLanguage={targetLanguage}
+        audio={audio}
+        openaiKey={openaiKey}
         onReviewWord={onReviewWord}
         onSendSpeaking={onSendSpeaking}
         onFinish={(log) => onRecordStep(log, true)}
@@ -198,12 +224,18 @@ export function SessionPlayer({
 function StepRunner({
   step,
   vocab,
+  targetLanguage,
+  audio,
+  openaiKey,
   onReviewWord,
   onSendSpeaking,
   onFinish,
 }: {
   step: SessionStep
   vocab: VocabWord[]
+  targetLanguage: string
+  audio: AudioSettings
+  openaiKey: string
   onReviewWord: (wordId: string, remembered: boolean) => void
   onSendSpeaking: (
     messages: { role: "user" | "assistant"; content: string }[],
@@ -228,7 +260,15 @@ function StepRunner({
   }
 
   if (step.kind === "shadowing") {
-    return <ShadowingStep sentences={step.sentences} onDone={(score) => finish({ score })} />
+    return (
+      <ShadowingStep
+        sentences={step.sentences}
+        targetLanguage={targetLanguage}
+        audio={audio}
+        openaiKey={openaiKey}
+        onDone={(score) => finish({ score })}
+      />
+    )
   }
   if (step.kind === "srs-review") {
     return (
@@ -275,9 +315,16 @@ function StepRunner({
     )
   }
   if (step.kind === "listening") {
-    return <ListeningStep text={step.text ?? ""} onDone={(score) => finish({ score })} />
+    return (
+      <ListeningStep
+        text={step.text ?? ""}
+        targetLanguage={targetLanguage}
+        audio={audio}
+        openaiKey={openaiKey}
+        onDone={(score) => finish({ score })}
+      />
+    )
   }
-  // speaking-mission
   return (
     <SpeakingMissionStep
       mission={step.mission}
@@ -288,16 +335,137 @@ function StepRunner({
   )
 }
 
+function useTtsControls(targetLanguage: string, audio: AudioSettings, openaiKey: string) {
+  const lang = useMemo(() => guessBcp47(targetLanguage), [targetLanguage])
+  const [rate, setRate] = useState(1)
+  const [playing, setPlaying] = useState(false)
+  const [voiceHint, setVoiceHint] = useState<string | null>(null)
+  const [ttsError, setTtsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const refresh = () => setVoiceHint(missingVoiceHint(lang, listVoices()))
+    refresh()
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = refresh
+    }
+    return () => {
+      cancelSpeech()
+      if (typeof window !== "undefined" && window.speechSynthesis) {
+        window.speechSynthesis.onvoiceschanged = null
+      }
+    }
+  }, [lang])
+
+  async function play(text: string) {
+    if (!text.trim()) return
+    setPlaying(true)
+    setTtsError(null)
+    try {
+      await speakText(text, {
+        provider: audio.ttsProvider as TtsProvider,
+        lang,
+        rate,
+        openaiApiKey: openaiKey,
+      })
+    } catch (err) {
+      setTtsError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPlaying(false)
+    }
+  }
+
+  function stop() {
+    cancelSpeech()
+    setPlaying(false)
+  }
+
+  return { lang, rate, setRate, playing, voiceHint, ttsError, play, stop }
+}
+
+function TtsToolbar({
+  rate,
+  setRate,
+  playing,
+  onPlay,
+  onStop,
+  voiceHint,
+  ttsError,
+  playLabel = "재생",
+}: {
+  rate: number
+  setRate: (n: number) => void
+  playing: boolean
+  onPlay: () => void
+  onStop: () => void
+  voiceHint: string | null
+  ttsError: string | null
+  playLabel?: string
+}) {
+  return (
+    <div className="tts-toolbar">
+      <div className="tts-controls">
+        <button type="button" onClick={onPlay} disabled={playing}>
+          {playing ? "재생 중..." : playLabel}
+        </button>
+        <button type="button" className="ghost-btn tight" onClick={onStop} disabled={!playing}>
+          중지
+        </button>
+        <label className="rate-label">
+          속도
+          <select value={rate} onChange={(e) => setRate(Number(e.target.value))}>
+            {RATES.map((r) => (
+              <option key={r} value={r}>
+                {r.toFixed(2)}x
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {voiceHint && <p className="audio-hint">{voiceHint}</p>}
+      {ttsError && <div className="error-banner">{ttsError}</div>}
+    </div>
+  )
+}
+
 function ShadowingStep({
   sentences,
+  targetLanguage,
+  audio,
+  openaiKey,
   onDone,
 }: {
   sentences: { text: string; translation: string }[]
+  targetLanguage: string
+  audio: AudioSettings
+  openaiKey: string
   onDone: (score: number) => void
 }) {
   const [index, setIndex] = useState(0)
   const [ratings, setRatings] = useState<number[]>([])
+  const [recording, setRecording] = useState(false)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [feedback, setFeedback] = useState<{
+    score: number
+    transcript?: string
+    tip?: string
+    source: "stt" | "self"
+  } | null>(null)
+  const [recordError, setRecordError] = useState<string | null>(null)
+  const recorderRef = useRef<RecordingHandle | null>(null)
+  const tts = useTtsControls(targetLanguage, audio, openaiKey)
   const current = sentences[index]
+  const sentenceText = current?.text ?? ""
+  const sttAvailable = audio.sttEnabled && !!openaiKey && !!window.api?.stt
+
+  // Reset per-sentence recording state when the learner advances.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed on sentence index
+  useEffect(() => {
+    setFeedback(null)
+    setRecordError(null)
+    recorderRef.current?.cancel()
+    recorderRef.current = null
+    setRecording(false)
+  }, [index])
 
   if (!current) {
     const avg =
@@ -305,7 +473,7 @@ function ShadowingStep({
     return (
       <div className="session-step">
         <h2>쉐도잉 완료</h2>
-        <p className="subtitle">평균 자가 발음 점수: {avg}/5</p>
+        <p className="subtitle">평균 발음 점수: {avg}/5</p>
         <button type="button" onClick={() => onDone(avg)}>
           다음 단계
         </button>
@@ -313,28 +481,116 @@ function ShadowingStep({
     )
   }
 
+  function acceptScore(score: number) {
+    setRatings((r) => [...r, score])
+    setIndex((i) => i + 1)
+  }
+
+  async function toggleRecord() {
+    setRecordError(null)
+    if (recording && recorderRef.current) {
+      setRecording(false)
+      setAnalyzing(true)
+      try {
+        const blob = await recorderRef.current.stop()
+        recorderRef.current = null
+        if (sttAvailable) {
+          const result = await evaluatePronunciation({
+            expected: sentenceText,
+            apiKey: openaiKey,
+            audioBlob: blob,
+            language: tts.lang,
+          })
+          const next: {
+            score: number
+            transcript?: string
+            tip?: string
+            source: "stt" | "self"
+          } = {
+            score: result.score,
+            source: "stt",
+          }
+          if (result.transcript) next.transcript = result.transcript
+          if (result.tip) next.tip = result.tip
+          setFeedback(next)
+        } else {
+          setFeedback({ score: 3, source: "self" })
+          setRecordError(
+            openaiKey
+              ? "STT가 비활성화되어 있습니다. 아래에서 자가 평가하세요."
+              : "OpenAI API 키가 없어 STT를 쓸 수 없습니다. 아래에서 자가 평가하세요.",
+          )
+        }
+      } catch (err) {
+        setRecordError(err instanceof Error ? err.message : String(err))
+        setFeedback({ score: 3, source: "self" })
+      } finally {
+        setAnalyzing(false)
+      }
+      return
+    }
+
+    try {
+      recorderRef.current = await startRecording()
+      setRecording(true)
+      setFeedback(null)
+    } catch (err) {
+      setRecordError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   return (
     <div className="session-step">
       <h2>워밍업 쉐도잉</h2>
       <p className="subtitle">
-        문장을 소리 내어 따라 말해보세요. ({index + 1}/{sentences.length})
+        TTS를 듣고 따라 말한 뒤, 녹음하거나 자가 평가하세요. ({index + 1}/{sentences.length})
       </p>
       <div className="shadow-card">
         <p className="shadow-text">{current.text}</p>
         <p className="shadow-translation">{current.translation}</p>
       </div>
-      <p className="subtitle">발음 자가 평가</p>
+
+      <TtsToolbar
+        rate={tts.rate}
+        setRate={tts.setRate}
+        playing={tts.playing}
+        onPlay={() => void tts.play(current.text)}
+        onStop={tts.stop}
+        voiceHint={tts.voiceHint}
+        ttsError={tts.ttsError}
+        playLabel="문장 재생"
+      />
+
+      <div className="record-row">
+        <button
+          type="button"
+          className={recording ? "danger" : undefined}
+          onClick={() => void toggleRecord()}
+          disabled={analyzing}
+        >
+          {analyzing ? "분석 중..." : recording ? "녹음 중지 · 채점" : "녹음하며 따라 말하기"}
+        </button>
+        {sttAvailable && <span className="audio-badge">STT 활성</span>}
+      </div>
+      {recordError && <div className="error-banner">{recordError}</div>}
+
+      {feedback?.source === "stt" && (
+        <div className="quiz-feedback correct">
+          <p>
+            STT 점수: {feedback.score}/5
+            {feedback.transcript ? ` · 인식: “${feedback.transcript}”` : ""}
+          </p>
+          {feedback.tip && <p className="quiz-explanation">{feedback.tip}</p>}
+          <button type="button" onClick={() => acceptScore(feedback.score)}>
+            다음 문장
+          </button>
+        </div>
+      )}
+
+      <p className="subtitle">발음 자가 평가 (STT 없을 때 또는 재평가)</p>
       <div className="confidence-row">
         {[1, 2, 3, 4, 5].map((n) => (
-          <button
-            key={n}
-            type="button"
-            className="confidence-btn"
-            onClick={() => {
-              setRatings((r) => [...r, n])
-              setIndex((i) => i + 1)
-            }}
-          >
+          <button key={n} type="button" className="confidence-btn" onClick={() => acceptScore(n)}>
             {n}
           </button>
         ))}
@@ -417,45 +673,49 @@ function VocabFlashStep({
   )
 }
 
-function ListeningStep({ text, onDone }: { text: string; onDone: (score: number) => void }) {
+function ListeningStep({
+  text,
+  targetLanguage,
+  audio,
+  openaiKey,
+  onDone,
+}: {
+  text: string
+  targetLanguage: string
+  audio: AudioSettings
+  openaiKey: string
+  onDone: (score: number) => void
+}) {
   const [revealed, setRevealed] = useState(false)
   const [attempt, setAttempt] = useState("")
   const [score, setScore] = useState<number | null>(null)
+  const tts = useTtsControls(targetLanguage, audio, openaiKey)
 
   function grade() {
-    const normalize = (s: string) =>
-      s
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]/gu, "")
-        .replace(/\s+/g, " ")
-        .trim()
-    const expected = normalize(text)
-    const got = normalize(attempt)
-    if (!got) {
-      setScore(1)
-      return
-    }
-    if (got === expected) {
-      setScore(5)
-      return
-    }
-    // Rough token overlap score.
-    const expTokens = new Set(expected.split(" ").filter(Boolean))
-    const gotTokens = got.split(" ").filter(Boolean)
-    const hits = gotTokens.filter((t) => expTokens.has(t)).length
-    const ratio = expTokens.size > 0 ? hits / expTokens.size : 0
-    setScore(Math.max(1, Math.min(5, Math.round(ratio * 5))))
+    setScore(gradeDictation(text, attempt))
   }
 
   return (
     <div className="session-step">
       <h2>듣기 · 받아쓰기</h2>
       <p className="subtitle">
-        문장을 듣고(또는 스스로 읽어) 받아 적어 보세요. 오디오 TTS는 다음 단계에서 연결됩니다.
+        TTS로 문장을 들은 뒤 받아 적어 보세요. 원문은 힌트로 열 수 있습니다.
       </p>
+
+      <TtsToolbar
+        rate={tts.rate}
+        setRate={tts.setRate}
+        playing={tts.playing}
+        onPlay={() => void tts.play(text)}
+        onStop={tts.stop}
+        voiceHint={tts.voiceHint}
+        ttsError={tts.ttsError}
+        playLabel="다시 듣기"
+      />
+
       {!revealed ? (
         <>
-          <button type="button" onClick={() => setRevealed(true)}>
+          <button type="button" className="ghost-btn" onClick={() => setRevealed(true)}>
             원문 힌트 보기
           </button>
           <label className="notes-field">

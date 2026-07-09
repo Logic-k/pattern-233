@@ -199,7 +199,7 @@ Immersion 화면은 "조언 문서" → "오늘의 콘텐츠 큐 + 미션 체크
 
 각 Phase는 독립적으로 완결·배포 가능. Phase 내 순서 준수. **모든 Phase 공통**: `bun run typecheck && bun run lint && bun run test` 통과, 새 순수 로직(session/weakness/json/automation)은 vitest 테스트 필수.
 
-**진행 상태 (2026-07-09)**: Phase 0 ✅ · Phase 1 ✅ (v0.3.0) · Phase 2–4 대기
+**진행 상태 (2026-07-09)**: Phase 0 ✅ · Phase 1 ✅ (v0.3.0) · Phase 2 ✅ (v0.4.0) · Phase 3–4 대기
 
 ### Phase 0 — 기반 정비 (반나절) ✅
 | 작업 | 파일 | 완료 기준 |
@@ -218,7 +218,7 @@ Immersion 화면은 "조언 문서" → "오늘의 콘텐츠 큐 + 미션 체크
 | 수동 로그 폼 제거, Dashboard를 세션 허브로 개편 | `DailyTraining.tsx`, `Dashboard.tsx` | 수동 숫자 입력 0개 |
 | 단어 생성 시 기존 단어 목록 전달 (이슈 ④) | `prompts.ts` | 중복률 육안 확인 |
 
-### Phase 2 — 오디오 (1~2일)
+### Phase 2 — 오디오 (1~2일) ✅
 | 작업 | 파일 | 완료 기준 |
 |------|------|-----------|
 | TTS 래퍼 + 쉐도잉 플레이어(반복/속도) | `lib/audio.ts`(신규), SessionPlayer 내 shadowing 스텝 | 문장별 재생·반복 동작 |

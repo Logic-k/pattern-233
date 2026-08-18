@@ -1,25 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import type { Pattern } from "../data/patterns"
 import {
   buildExercisesForStep,
   comboAfter,
   type ExerciseItem,
+  XP_CORRECT,
+  XP_RETRY,
   xpFor,
   xpFromCounts,
 } from "../lib/exercise"
+import { type ExerciseKind, INTRO_XP, kindFor } from "../lib/exerciseKind"
+import { DEFAULT_PATTERN_BY_NUM } from "../lib/patternExercise"
 import { sessionBudgetFor } from "../lib/session"
 import { playCelebration, playCombo } from "../lib/sfx"
-import { dueWords, newWordsQueue } from "../lib/srs"
 import type { AppData, DailySession, SessionStep, StepLog } from "../types"
 import {
   GameHeader,
-  GrammarIntroCard,
-  ListenTypeCard,
-  MatchPairsCard,
-  MissionChatCard,
+  PatternCreateCard,
+  PatternDialogueCard,
+  PatternDialogueRecapCard,
+  PatternIntroCard,
+  PatternSpeakCard,
   QuizCard,
-  SpeakCard,
   useTts,
-  VocabIntroCard,
   WordBankCard,
 } from "./game"
 
@@ -30,15 +33,18 @@ const STEP_LABELS: Record<SessionStep["kind"], string> = {
   "grammar-quiz": "문법",
   listening: "듣기",
   "speaking-mission": "말하기 미션",
+  "new-patterns": "새 패턴",
+  "pattern-review": "패턴 복습",
+  "pattern-combine": "패턴 조합 대화",
 }
 
-/** Exercise kinds that are content intros, not judged questions. */
-const INTRO_KINDS = new Set(["vocab-intro", "grammar-intro", "speaking-mission"])
-const INTRO_XP = 5
+/** XP for a full vs weak production attempt (self-graded, excluded from stats). */
+const PRODUCTION_XP_FULL = XP_CORRECT
+const PRODUCTION_XP_WEAK = XP_RETRY
 
 /**
  * Per-step exercise queues, keyed by `date:stepId`. Queues are built from the
- * live vocab state, which mutates as the learner reviews — rebuilding after a
+ * live pattern data, which mutates as the learner reviews — rebuilding after a
  * remount (StrictMode, HMR, navigating away and back) would produce a
  * different/empty queue and falsely auto-complete the step. The cache pins the
  * queue for the lifetime of the day's session.
@@ -63,8 +69,7 @@ export function SessionPlayer({
   onBegin,
   onRecordStep,
   onCompleteSession,
-  onReviewWord,
-  onSendSpeaking,
+  onReviewPattern,
   onEnsureSession,
 }: {
   data: AppData
@@ -72,13 +77,8 @@ export function SessionPlayer({
   onBegin: () => DailySession | null
   onRecordStep: (log: StepLog, advance: boolean) => void
   onCompleteSession: (confidence: number, notes?: string) => void
-  onReviewWord: (wordId: string, remembered: boolean) => void
-  onSendSpeaking: (
-    messages: { role: "user" | "assistant"; content: string }[],
-    mission: string,
-    targetWords: string[],
-  ) => Promise<string>
-  onEnsureSession: () => Promise<DailySession>
+  onReviewPattern: (patternNum: number, remembered: boolean) => void
+  onEnsureSession: () => DailySession
 }) {
   const [preparing, setPreparing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -92,11 +92,21 @@ export function SessionPlayer({
   const tts = useTts(targetLanguage, data.audio, data.providers.openai.apiKey)
   const live = session
 
-  async function handlePrepare() {
+  // A mood/confidence rating already persisted for this session's date means the
+  // celebration was completed before — re-entering the completed session must
+  // show the "기록 완료" message instead of re-asking for a rating (which would
+  // overwrite the stored confidenceRating on a second submit).
+  const confidenceAlreadySaved = useMemo(
+    () =>
+      live !== null && data.dailyLogs.some((l) => l.date === live.date && l.confidenceRating > 0),
+    [data.dailyLogs, live],
+  )
+
+  function handlePrepare() {
     setPreparing(true)
     setError(null)
     try {
-      await onEnsureSession()
+      onEnsureSession()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -110,12 +120,12 @@ export function SessionPlayer({
         <div className="game-hero">
           <span className="game-hero-emoji">🌱</span>
           <h1>오늘의 학습</h1>
-          <p className="subtitle">앱이 오늘의 레슨을 준비합니다. 준비되면 바로 시작해요.</p>
+          <p className="subtitle">앱이 오늘의 패턴 레슨을 준비합니다. 준비되면 바로 시작해요.</p>
           {error && <div className="error-banner">{error}</div>}
           <button
             type="button"
             className="game-btn primary big"
-            onClick={() => void handlePrepare()}
+            onClick={handlePrepare}
             disabled={preparing}
           >
             {preparing ? "레슨 준비 중..." : "오늘 레슨 준비하기"}
@@ -132,7 +142,7 @@ export function SessionPlayer({
         xp={xp}
         judged={judged}
         firstTryHits={firstTryHits}
-        alreadySaved={finished}
+        alreadySaved={finished || confidenceAlreadySaved}
         onComplete={(confidence) => {
           onCompleteSession(confidence)
           setFinished(true)
@@ -142,15 +152,20 @@ export function SessionPlayer({
   }
 
   if (live.status === "ready") {
+    const newCount = live.steps.find((s) => s.kind === "new-patterns")?.patternIds.length ?? 0
+    const reviewCount = live.steps.find((s) => s.kind === "pattern-review")?.patternIds.length ?? 0
+    const combineCount =
+      live.steps.find((s) => s.kind === "pattern-combine")?.patternIds.length ?? 0
     return (
       <div className="screen game-screen">
         <div className="game-hero">
           <span className="game-hero-emoji">🚀</span>
           <h1>오늘 레슨 준비 완료</h1>
           <p className="subtitle">
-            {live.curriculumWeek}주차
-            {live.estimatedMinutes ? ` · 약 ${live.estimatedMinutes}분` : ""}
-            {live.degraded ? " · 복습 중심 레슨" : ""}
+            {live.estimatedMinutes ? `약 ${live.estimatedMinutes}분` : ""}
+            {newCount > 0 ? ` · 새 패턴 ${newCount}개` : ""}
+            {reviewCount > 0 ? ` · 복습 ${reviewCount}개` : ""}
+            {combineCount > 0 ? ` · 조합 대화 ${combineCount}턴` : ""}
           </p>
           <div className="game-step-preview">
             {live.steps.map((step) => (
@@ -165,7 +180,7 @@ export function SessionPlayer({
             className="game-btn primary big"
             onClick={() => {
               setError(null)
-              if (!onBegin()) void handlePrepare()
+              if (!onBegin()) handlePrepare()
             }}
           >
             시작하기
@@ -193,20 +208,28 @@ export function SessionPlayer({
       tts={tts}
       xp={xp}
       combo={combo}
-      onExerciseJudged={(firstTry, isIntro) => {
-        if (isIntro) {
+      onExerciseJudged={(firstTry, kind) => {
+        if (kind === "intro") {
           setXp((v) => v + INTRO_XP)
-          return
+          return INTRO_XP
+        }
+        if (kind === "production") {
+          // Self-graded output: full XP on a genuine attempt, reduced on weak.
+          // Excluded from judged/accuracy/combo stats.
+          const delta = firstTry ? PRODUCTION_XP_FULL : PRODUCTION_XP_WEAK
+          setXp((v) => v + delta)
+          return delta
         }
         setJudged((n) => n + 1)
         if (firstTry) setFirstTryHits((n) => n + 1)
-        setXp((v) => v + xpFor(firstTry, combo))
+        const delta = xpFor(firstTry, combo)
+        setXp((v) => v + delta)
         const nextCombo = comboAfter(firstTry, combo)
         if (nextCombo > 0 && nextCombo % 5 === 0) playCombo()
         setCombo(nextCombo)
+        return delta
       }}
-      onReviewWord={onReviewWord}
-      onSendSpeaking={onSendSpeaking}
+      onReviewPattern={onReviewPattern}
       onStepDone={(log) => onRecordStep(log, true)}
     />
   )
@@ -220,8 +243,7 @@ function StepRunner({
   xp,
   combo,
   onExerciseJudged,
-  onReviewWord,
-  onSendSpeaking,
+  onReviewPattern,
   onStepDone,
 }: {
   data: AppData
@@ -230,39 +252,28 @@ function StepRunner({
   tts: ReturnType<typeof useTts>
   xp: number
   combo: number
-  onExerciseJudged: (firstTry: boolean, isIntro: boolean) => void
-  onReviewWord: (wordId: string, remembered: boolean) => void
-  onSendSpeaking: (
-    messages: { role: "user" | "assistant"; content: string }[],
-    mission: string,
-    targetWords: string[],
-  ) => Promise<string>
+  onExerciseJudged: (firstTry: boolean, kind: ExerciseKind) => number
+  onReviewPattern: (patternNum: number, remembered: boolean) => void
   onStepDone: (log: StepLog) => void
 }) {
   const startedAt = useRef(Date.now())
   const resultsRef = useRef<{ firstTry: boolean; judged: boolean }[]>([])
-  // Feed buildDailyLogFromSession's vocab counters (auto-logging).
-  const reviewedRef = useRef(0)
-  const learnedRef = useRef(0)
+  const stepXpRef = useRef(0)
   const [index, setIndex] = useState(0)
 
   const budget = sessionBudgetFor(data.profile?.dailyMinutes ?? session.estimatedMinutes ?? 30)
 
   // The queue is built once per step per day (module cache) — reviews during
-  // the step mutate data.vocab, and rebuilding would shift or empty the queue.
+  // the step mutate data.patternStates, and rebuilding would shift the queue.
   // biome-ignore lint/correctness/useExhaustiveDependencies: cache key captures the step identity
   const exercises = useMemo<ExerciseItem[]>(
     () =>
       cachedExercises(`${session.date}:${step.id}`, () =>
         buildExercisesForStep(step, {
-          // box 0 words belong to the new-vocab intro flow, not review.
-          dueQueue: dueWords(data.vocab, data.vocab.length)
-            .filter((w) => w.box > 0)
-            .slice(0, budget.srsLimit),
-          newQueue: newWordsQueue(data.vocab, budget.newVocabCount),
-          vocabPool: data.vocab,
+          dueQueue: [],
+          newQueue: [],
+          vocabPool: [],
           shadowingLimit: budget.shadowingSentences,
-          grammarExerciseLimit: budget.grammarExerciseLimit,
         }),
       ),
     [session.date, step.id],
@@ -270,7 +281,24 @@ function StepRunner({
 
   const current = exercises[index]
 
-  // Empty queue (e.g. no due words) — auto-complete the step.
+  // Cross-pattern distractor sentences for word-bank chips (from the same step).
+  const siblingSentences = useMemo(() => {
+    if (step.kind !== "new-patterns") return []
+    return step.patternIds
+      .map((num) => DEFAULT_PATTERN_BY_NUM.get(num))
+      .filter((p): p is Pattern => p !== undefined)
+      .flatMap((p) => p.examples.map((e) => e.en))
+  }, [step])
+
+  // Stable reference for the current word-bank's distractor chips. Rebuilding
+  // this array inline every render would invalidate WordBankCard's `useMemo`
+  // and reshuffle the chip pool on every tap.
+  const wordBankDistractors = useMemo(() => {
+    if (current?.type !== "pattern-word-bank") return []
+    return siblingSentences.filter((s) => s !== current.sentence).slice(0, 2)
+  }, [siblingSentences, current])
+
+  // Empty queue (e.g. nothing due) — auto-complete the step.
   // biome-ignore lint/correctness/useExhaustiveDependencies: fires only when the queue empties
   useEffect(() => {
     if (exercises.length === 0 || !current) {
@@ -282,10 +310,11 @@ function StepRunner({
         seconds: Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)),
         score: Math.max(1, Math.round(ratio * 5)),
         meta: {
-          exercises: results.length,
+          exercises: judged.length,
           firstTry: judged.filter((r) => r.firstTry).length,
-          reviewed: reviewedRef.current,
-          learned: learnedRef.current,
+          patternsIntroduced: step.kind === "new-patterns" ? step.patternIds.length : 0,
+          patternsReviewed: step.kind === "pattern-review" ? step.patternIds.length : 0,
+          xp: stepXpRef.current,
         },
       })
     }
@@ -298,88 +327,88 @@ function StepRunner({
     Math.max(1, session.steps.length)
 
   function advance(firstTry: boolean) {
-    const isIntro = current ? INTRO_KINDS.has(current.type) : false
-    if (current?.type === "vocab-intro") learnedRef.current += 1
-    resultsRef.current.push({ firstTry, judged: !isIntro })
-    onExerciseJudged(firstTry, isIntro)
+    const kind = current ? kindFor(current.type) : "judged"
+    resultsRef.current.push({ firstTry, judged: kind === "judged" })
+    stepXpRef.current += onExerciseJudged(firstTry, kind)
     setIndex((i) => i + 1)
   }
-
-  const shadowingTexts =
-    step.kind === "shadowing" ? step.sentences.map((s) => s.text) : data.vocab.map((w) => w.word)
 
   return (
     <div className="screen game-screen">
       <GameHeader progress={sessionProgress} xp={xp} combo={combo} label={STEP_LABELS[step.kind]} />
-      {current.type === "word-bank" && (
+      {current.type === "pattern-intro" && (
+        <PatternIntroCard key={index} pattern={current.pattern} tts={tts} onResult={advance} />
+      )}
+      {current.type === "pattern-word-bank" && (
         <WordBankCard
           key={index}
           sentence={current.sentence}
           translation={current.translation}
-          distractors={shadowingTexts.filter((t) => t !== current.sentence).slice(0, 2)}
+          distractors={wordBankDistractors}
           tts={tts}
           onResult={advance}
         />
       )}
-      {current.type === "speak" && (
-        <SpeakCard
-          key={index}
-          text={current.text}
-          translation={current.translation}
-          tts={tts}
-          sttEnabled={data.audio.sttEnabled}
-          openaiKey={data.providers.openai.apiKey}
-          onResult={advance}
-        />
-      )}
-      {current.type === "match-pairs" && (
-        <MatchPairsCard
-          key={index}
-          pairs={current.pairs}
-          tts={tts}
-          onPairResult={(wordId, firstTry) => {
-            reviewedRef.current += 1
-            onReviewWord(wordId, firstTry)
-          }}
-          onResult={advance}
-        />
-      )}
-      {current.type === "vocab-intro" && (
-        <VocabIntroCard key={index} word={current.word} tts={tts} onResult={advance} />
-      )}
-      {current.type === "quiz" && (
+      {current.type === "pattern-blank" && (
         <QuizCard
           key={index}
           question={current.question}
-          context={current.context}
+          context="빈칸에 알맞은 표현을 고르세요"
           tts={tts}
           onResult={(firstTry) => {
-            // A meaning quiz right after a vocab intro doubles as that word's
-            // first SRS touch.
-            const wordId = current.question.id.startsWith("mc-")
-              ? current.question.id.slice(3)
-              : null
-            if (wordId && data.vocab.some((w) => w.id === wordId && w.box === 0)) {
-              onReviewWord(wordId, firstTry)
-            }
+            // Blank quiz = the SRS "forgot?" trigger for this pattern.
+            onReviewPattern(current.patternNum, firstTry)
             advance(firstTry)
           }}
         />
       )}
-      {current.type === "grammar-intro" && (
-        <GrammarIntroCard key={index} pattern={current.pattern} tts={tts} onResult={advance} />
-      )}
-      {current.type === "listen-type" && (
-        <ListenTypeCard key={index} text={current.text} tts={tts} onResult={advance} />
-      )}
-      {current.type === "speaking-mission" && (
-        <MissionChatCard
+      {current.type === "pattern-meaning" && (
+        <QuizCard
           key={index}
-          mission={current.mission}
-          targetWords={current.targetWords}
-          onSendSpeaking={onSendSpeaking}
+          question={current.question}
+          context="이 문장의 뜻은?"
+          tts={tts}
+          onResult={(firstTry) => {
+            // Review pass drives the spaced-repetition schedule.
+            onReviewPattern(current.patternNum, firstTry)
+            advance(firstTry)
+          }}
+        />
+      )}
+      {current.type === "pattern-create" && (
+        <PatternCreateCard
+          key={index}
+          pattern={current.pattern}
+          model={current.model}
+          tts={tts}
           onResult={advance}
         />
+      )}
+      {current.type === "pattern-speak" && (
+        <PatternSpeakCard
+          key={index}
+          pattern={current.pattern}
+          sentence={current.sentence}
+          translation={current.translation}
+          tts={tts}
+          onResult={advance}
+        />
+      )}
+      {current.type === "pattern-dialogue-turn" && (
+        <PatternDialogueCard
+          key={index}
+          speaker={current.speaker}
+          patternNum={current.patternNum}
+          patternTitle={current.patternTitle}
+          sentence={current.sentence}
+          translation={current.translation}
+          distractors={current.distractors}
+          tts={tts}
+          onResult={advance}
+        />
+      )}
+      {current.type === "pattern-dialogue-recap" && (
+        <PatternDialogueRecapCard key={index} turns={current.turns} tts={tts} onResult={advance} />
       )}
     </div>
   )
@@ -421,7 +450,7 @@ function Celebration({
     xp > 0
       ? xp
       : session.stepLogs.reduce(
-          (n, l) => n + xpFromCounts(l.meta?.exercises ?? 0, l.meta?.firstTry ?? 0),
+          (n, l) => n + (l.meta?.xp ?? xpFromCounts(l.meta?.exercises ?? 0, l.meta?.firstTry ?? 0)),
           0,
         )
 
@@ -448,7 +477,7 @@ function Celebration({
         </div>
         {!saved ? (
           <div className="game-confidence">
-            <p className="subtitle">오늘 말하기, 어땠어요?</p>
+            <p className="subtitle">오늘 학습, 어땠어요?</p>
             <div className="game-confidence-row">
               {CONFIDENCE_EMOJI.map((c) => (
                 <button

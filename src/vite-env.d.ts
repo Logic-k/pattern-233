@@ -1,13 +1,7 @@
-declare module "*.css"
+/// <reference types="vite/client" />
+/// <reference types="vite-plugin-pwa/client" />
 
-interface LlmCompleteArgs {
-  provider: "anthropic" | "openai" | "gemini"
-  apiKey: string
-  model?: string | undefined
-  system?: string | undefined
-  messages: { role: "user" | "assistant"; content: string }[]
-  maxTokens?: number | undefined
-}
+declare module "*.css"
 
 interface SttTranscribeArgs {
   apiKey: string
@@ -38,9 +32,6 @@ interface Window {
       getAll: () => Promise<Record<string, unknown>>
       set: (key: string, value: unknown) => Promise<boolean>
       backup: () => Promise<boolean>
-    }
-    llm: {
-      complete: (args: LlmCompleteArgs) => Promise<string>
     }
     stt?: {
       transcribe: (args: SttTranscribeArgs) => Promise<string>

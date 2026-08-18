@@ -65,6 +65,12 @@ export function migrate(raw: RawStore): AppData {
           merged.immersionPlan = null
         }
         break
+      case 5:
+        // v5 -> v6: per-pattern SRS state (233-pattern curriculum).
+        if (!merged.patternStates || typeof merged.patternStates !== "object") {
+          merged.patternStates = {}
+        }
+        break
       default:
         break
     }

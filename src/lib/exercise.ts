@@ -1,4 +1,7 @@
+import type { Pattern } from "../data/patterns"
 import type { GrammarPattern, QuizQuestion, SessionStep, VocabWord } from "../types"
+import type { PatternExerciseOptions } from "./patternExercise"
+import { buildPatternExercises } from "./patternExercise"
 
 /**
  * Pure builders/graders for the game-style exercises in the session player:
@@ -75,9 +78,18 @@ export function buildWordBank(
   rng: () => number = Math.random,
 ): WordBankExercise {
   const answerTokens = tokenizeForWordBank(text)
+  // Deduped cross-sentence distractor tokens (normalized): keeping duplicates
+  // would let the same chip appear twice in the pool.
+  const seenExtra = new Set<string>()
   const extra = distractors
     .flatMap((d) => tokenizeForWordBank(d))
-    .filter((t) => !answerTokens.some((a) => normalizeAnswer(a) === normalizeAnswer(t)))
+    .filter((t) => {
+      const normalized = normalizeAnswer(t)
+      if (answerTokens.some((a) => normalizeAnswer(a) === normalized)) return false
+      if (seenExtra.has(normalized)) return false
+      seenExtra.add(normalized)
+      return true
+    })
   const extraCount = Math.min(extra.length, Math.max(2, Math.round(answerTokens.length * 0.3)))
   const chosen = shuffleWith(extra, rng).slice(0, extraCount)
   const bank = shuffleWith(
@@ -213,7 +225,63 @@ export type ExerciseItem =
   | { type: "quiz"; question: QuizQuestion; context?: string }
   | { type: "grammar-intro"; pattern: GrammarPattern }
   | { type: "listen-type"; text: string }
+  | { type: "listen-content"; contentId: string }
   | { type: "speaking-mission"; mission: string; targetWords: string[] }
+
+  // --- Pattern curriculum items (v6) ---
+
+  /** Pattern intro card: title + meaning + example list (+ TTS in the player). */
+  | { type: "pattern-intro"; pattern: Pattern }
+  /** Word-bank assembly for one pattern example sentence. */
+  | {
+      type: "pattern-word-bank"
+      patternNum: number
+      sentence: string
+      translation: string
+    }
+  /** Fill-blank multiple-choice quiz — the SRS "forgot?" trigger. */
+  | { type: "pattern-blank"; patternNum: number; question: QuizQuestion }
+  /** Meaning-matching review quiz (pattern meaning ← example sentence). */
+  | { type: "pattern-meaning"; patternNum: number; question: QuizQuestion }
+  /** Speak-aloud card: example with hidden Korean, TTS playback, self-rating. */
+  | {
+      type: "pattern-speak"
+      patternNum: number
+      pattern: Pattern
+      sentence: string
+      translation: string
+    }
+  /** Production card: learner writes their own sentence with the pattern. */
+  | { type: "pattern-create"; patternNum: number; pattern: Pattern; model: string }
+
+  // --- Pattern dialogue combination (v6) ---
+
+  /**
+   * One turn of a mini-dialogue that combines learned patterns: word-bank
+   * assembly with a speaker label and the pattern frame shown. `distractors`
+   * are the *other* dialogue turns' sentences — the player mixes their words
+   * into the chip pool.
+   */
+  | {
+      type: "pattern-dialogue-turn"
+      patternNum: number
+      patternTitle: string
+      speaker: "A" | "B"
+      sentence: string
+      translation: string
+      distractors: string[]
+    }
+  /** Final recap card: the whole assembled dialogue for reading aloud. */
+  | {
+      type: "pattern-dialogue-recap"
+      turns: {
+        speaker: "A" | "B"
+        patternNum: number
+        patternTitle: string
+        sentence: string
+        translation: string
+      }[]
+    }
 
 /** Multiple-choice "meaning of X" question built locally from vocab. */
 export function buildMeaningQuiz(
@@ -238,6 +306,8 @@ export function buildMeaningQuiz(
 /**
  * Turn one session step into a queue of bite-sized game exercises.
  * `dueQueue`/`newQueue` are the SRS selections computed by the caller.
+ * Pattern steps (`new-patterns`/`pattern-review`/`pattern-combine`) route to
+ * the pattern curriculum builders; pattern data comes from `patternByNum`.
  */
 export function buildExercisesForStep(
   step: SessionStep,
@@ -248,9 +318,26 @@ export function buildExercisesForStep(
     shadowingLimit?: number
     grammarExerciseLimit?: number
     rng?: () => number
+    /** Pattern lookup for pattern steps (defaults to the 233 dataset). */
+    patternByNum?: ReadonlyMap<number, Pattern>
+    /** Cross-pattern distractor words for pattern exercises. */
+    patternDistractorPool?: string[]
   },
 ): ExerciseItem[] {
   const rng = options.rng ?? Math.random
+
+  if (
+    step.kind === "new-patterns" ||
+    step.kind === "pattern-review" ||
+    step.kind === "pattern-combine"
+  ) {
+    const patternOptions: PatternExerciseOptions = { rng }
+    if (options.patternByNum !== undefined) patternOptions.patternByNum = options.patternByNum
+    if (options.patternDistractorPool !== undefined) {
+      patternOptions.distractorPool = options.patternDistractorPool
+    }
+    return buildPatternExercises(step, patternOptions)
+  }
 
   if (step.kind === "shadowing") {
     const sentences = options.shadowingLimit
@@ -290,6 +377,9 @@ export function buildExercisesForStep(
   }
 
   if (step.kind === "listening") {
+    if (step.source === "content" && step.contentId) {
+      return [{ type: "listen-content", contentId: step.contentId }]
+    }
     return step.text ? [{ type: "listen-type", text: step.text }] : []
   }
 

@@ -66,6 +66,18 @@ describe("buildWordBank / checkWordBank", () => {
     expect(new Set(texts).size).toBe(texts.length)
   })
 
+  it("dedupes overlapping words across multiple distractor sentences", () => {
+    // Both distractors contribute "afraid" — normalized dedup must keep one chip.
+    const ex = buildWordBank(
+      "I'm glad that we broke up",
+      ["I'm afraid that it will rain", "I'm afraid that we'll be late"],
+      fixedRng,
+    )
+    const texts = ex.bank.map((t) => normalizeAnswer(t.text))
+    expect(new Set(texts).size).toBe(texts.length)
+    expect(texts).toContain("afraid")
+  })
+
   it("accepts the correct order regardless of punctuation/case", () => {
     const ex = buildWordBank("I like tea.", [], fixedRng)
     expect(checkWordBank(ex, ["i", "like", "tea"])).toBe(true)

@@ -6,9 +6,6 @@ contextBridge.exposeInMainWorld("api", {
     set: (key, value) => ipcRenderer.invoke("store:set", key, value),
     backup: () => ipcRenderer.invoke("store:backup"),
   },
-  llm: {
-    complete: (args) => ipcRenderer.invoke("llm:complete", args),
-  },
   stt: {
     transcribe: (args) => ipcRenderer.invoke("stt:transcribe", args),
   },

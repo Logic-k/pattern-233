@@ -4,3 +4,7 @@ release
 *.local
 *.tsbuildinfo
 .claude/settings.local.json
+.playwright-mcp
+.gjc
+.omo
+vite-dev.log

@@ -37,6 +37,17 @@
     }
   },
   "files": {
-    "includes": ["**", "!node_modules", "!dist", "!release", "!.vercel", "!.claude"]
+    "includes": [
+      "**",
+      "!node_modules",
+      "!dist",
+      "!release",
+      "!.vercel",
+      "!.claude",
+      "!.gjc",
+      "!.omo",
+      "!.playwright-mcp",
+      "!AUTOMATION_PLAN.md"
+    ]
   }
 }

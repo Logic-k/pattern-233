@@ -1,7 +1,7 @@
 {
-  "name": "self-language-tutor",
+  "name": "pattern-233",
   "private": true,
-  "version": "0.5.0",
+  "version": "1.0.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -15,8 +15,8 @@
     "electron:build": "tsc -b && vite build && electron-builder"
   },
   "build": {
-    "appId": "com.selflanguagetutor.app",
-    "productName": "Self Language Tutor",
+    "appId": "com.pattern233.app",
+    "productName": "Pattern English 233",
     "directories": {
       "output": "release"
     },
@@ -49,12 +49,14 @@
     "@types/node": "^24.13.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@vite-pwa/assets-generator": "^1.0.2",
     "concurrently": "^10.0.3",
     "cross-env": "^10.1.0",
     "electron": "^43.0.0",
     "electron-builder": "^26.15.3",
     "jsdom": "^29.1.1",
     "typescript": "~6.0.2",
+    "vite-plugin-pwa": "^1.3.0",
     "vitest": "^4.0.16",
     "wait-on": "^9.0.10"
   }

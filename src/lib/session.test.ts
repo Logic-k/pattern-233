@@ -1,273 +1,312 @@
 import { describe, expect, it } from "vitest"
-import type { VocabWord } from "../types"
+import type { DailySession, SessionStep } from "../types"
+import { patternQuotaFor } from "./pattern"
+import type { PatternSessionInput } from "./session"
 import {
   advanceStep,
   buildDailyLogFromSession,
-  buildDegradedSession,
-  curriculumWeekNumber,
-  needsVocabTopUp,
-  normalizeSessionBundle,
-  normalizeStructuredCurriculum,
+  buildPatternSession,
   sessionBudgetFor,
   startSession,
-  vocabTopUpThreshold,
+  todaySessionKey,
 } from "./session"
-
-describe("curriculumWeekNumber", () => {
-  it("returns week 1 on the created day", () => {
-    const created = new Date(2026, 6, 1, 10, 0, 0).toISOString()
-    const today = new Date(2026, 6, 1, 18, 0, 0)
-    expect(curriculumWeekNumber(created, today)).toBe(1)
-  })
-
-  it("advances every 7 local days", () => {
-    const created = new Date(2026, 6, 1, 10, 0, 0).toISOString()
-    expect(curriculumWeekNumber(created, new Date(2026, 6, 7, 12, 0, 0))).toBe(1)
-    expect(curriculumWeekNumber(created, new Date(2026, 6, 8, 12, 0, 0))).toBe(2)
-    expect(curriculumWeekNumber(created, new Date(2026, 6, 15, 12, 0, 0))).toBe(3)
-  })
-
-  it("never goes below week 1 for past createdAt edge cases", () => {
-    const future = new Date(2026, 8, 1).toISOString()
-    expect(curriculumWeekNumber(future, new Date(2026, 6, 1))).toBe(1)
-  })
-})
 
 describe("sessionBudgetFor", () => {
   it("uses micro pace for 5–10 minutes without heavy steps", () => {
     const micro = sessionBudgetFor(5)
     expect(micro.pace).toBe("micro")
+    expect(micro.include.shadowing).toBe(false)
+    expect(micro.include.srsReview).toBe(true)
+    expect(micro.include.newVocab).toBe(true)
     expect(micro.include.grammar).toBe(false)
     expect(micro.include.listening).toBe(false)
     expect(micro.include.speaking).toBe(false)
-    expect(micro.shadowingSentences).toBeLessThanOrEqual(3)
-    expect(micro.newVocabCount).toBeLessThanOrEqual(3)
+    expect(micro.newVocabCount).toBe(0)
+    expect(micro.shadowingSentences).toBe(2)
   })
 
-  it("adds grammar only for short (≤20) and full pipeline above 20", () => {
+  it("adds shadowing + grammar for short (≤20) and full pipeline above 20", () => {
+    expect(sessionBudgetFor(15).pace).toBe("short")
+    expect(sessionBudgetFor(15).include.shadowing).toBe(true)
     expect(sessionBudgetFor(15).include.grammar).toBe(true)
     expect(sessionBudgetFor(15).include.speaking).toBe(false)
+    expect(sessionBudgetFor(30).pace).toBe("standard")
     expect(sessionBudgetFor(30).include.speaking).toBe(true)
     expect(sessionBudgetFor(30).include.listening).toBe(true)
   })
-})
 
-describe("buildDegradedSession", () => {
-  it("only includes local SRS steps and marks degraded", () => {
-    const session = buildDegradedSession("2026-07-09", 2, 8)
-    expect(session.degraded).toBe(true)
-    expect(session.status).toBe("ready")
-    expect(session.steps.map((s) => s.kind)).toEqual(["srs-review", "new-vocab"])
-    // Default budget (30m) caps new-vocab to the budget quota.
-    expect(session.steps[1]).toMatchObject({
-      kind: "new-vocab",
-      count: sessionBudgetFor(30).newVocabCount,
-    })
-  })
-
-  it("caps new vocab for a micro budget", () => {
-    const budget = sessionBudgetFor(5)
-    const session = buildDegradedSession("2026-07-09", 1, 20, budget)
-    const newStep = session.steps.find((s) => s.kind === "new-vocab")
-    expect(newStep).toMatchObject({ kind: "new-vocab", count: budget.newVocabCount })
+  it("labels the long pace above 40 minutes", () => {
+    const long = sessionBudgetFor(60)
+    expect(long.pace).toBe("long")
+    expect(long.include.speaking).toBe(true)
+    expect(long.srsLimit).toBe(20)
   })
 })
 
-describe("normalizeSessionBundle", () => {
-  const fullPayload = {
-    shadowing: [
-      { text: "Hello", translation: "안녕" },
-      { text: "Hi", translation: "안녕2" },
-      { text: "Hey", translation: "안녕3" },
-      { text: "Yo", translation: "안녕4" },
-    ],
-    listeningText: "How are you?",
-    grammar: {
-      title: "Present simple",
-      explanation: "사실/습관",
-      examples: ["I work."],
-      exercises: [
-        {
-          type: "multiple-choice" as const,
-          prompt: "I ___ every day.",
-          options: ["work", "worked"],
-          answer: "work",
-        },
-        {
-          type: "fill-blank" as const,
-          prompt: "She ____ coffee.",
-          answer: "drinks",
-        },
-      ],
-    },
-    speakingMission: "카페에서 주문하기",
-    targetWords: ["coffee", "please"],
+describe("buildPatternSession", () => {
+  const budget = sessionBudgetFor(15)
+
+  function stepKinds(session: DailySession): string[] {
+    return session.steps.map((s) => s.kind)
   }
 
-  it("builds ordered steps from a full LLM payload on a standard budget", () => {
-    const session = normalizeSessionBundle(fullPayload, {
-      date: "2026-07-09",
-      week: 1,
-      newVocabCount: 5,
-      budget: sessionBudgetFor(30),
-    })
+  it("orders new patterns before due reviews and caps new count by quota", () => {
+    const quota = patternQuotaFor(budget.minutes)
+    const input: PatternSessionInput = {
+      newPatternNums: Array.from({ length: quota + 5 }, (_, i) => i + 1),
+      duePatternNums: [10, 20, 30],
+    }
+    const session = buildPatternSession("2026-07-09", budget, input)
+    expect(stepKinds(session)).toEqual(["new-patterns", "pattern-review"])
+    const newStep = session.steps[0]
+    const reviewStep = session.steps[1]
+    if (newStep?.kind === "new-patterns") {
+      expect(newStep.patternIds).toHaveLength(quota)
+      expect(newStep.patternIds[0]).toBe(1)
+    }
+    if (reviewStep?.kind === "pattern-review") {
+      expect(reviewStep.patternIds).toEqual([10, 20, 30])
+    }
+    expect(session.status).toBe("ready")
+    expect(session.date).toBe("2026-07-09")
     expect(session.degraded).toBe(false)
-    expect(session.pace).toBe("standard")
-    expect(session.steps.map((s) => s.kind)).toEqual([
-      "shadowing",
-      "srs-review",
-      "new-vocab",
-      "grammar-quiz",
-      "listening",
-      "speaking-mission",
-    ])
+    expect(session.pace).toBe("short")
   })
 
-  it("drops heavy steps for a micro budget", () => {
-    const session = normalizeSessionBundle(fullPayload, {
-      date: "2026-07-09",
-      week: 1,
-      newVocabCount: 5,
-      budget: sessionBudgetFor(5),
+  it("filters invalid pattern numbers and preserves queue order", () => {
+    const session = buildPatternSession("2026-07-09", budget, {
+      newPatternNums: [0, -3, Number.NaN, 5, 1, 2],
+      duePatternNums: [7],
     })
-    expect(session.pace).toBe("micro")
-    expect(session.steps.map((s) => s.kind)).toEqual(["shadowing", "srs-review", "new-vocab"])
-    const shadow = session.steps.find((s) => s.kind === "shadowing")
-    if (shadow?.kind === "shadowing") {
-      expect(shadow.sentences.length).toBeLessThanOrEqual(2)
+    const newStep = session.steps[0]
+    if (newStep?.kind === "new-patterns") {
+      expect(newStep.patternIds).toEqual([5, 1, 2])
     }
   })
 
-  it("falls back to degraded when payload is empty", () => {
-    const session = normalizeSessionBundle({}, { date: "2026-07-09", week: 1, newVocabCount: 5 })
-    // Empty shadowing/grammar still keeps srs + new-vocab from the fixed pipeline.
-    expect(session.steps.some((s) => s.kind === "srs-review")).toBe(true)
-    expect(session.steps.some((s) => s.kind === "new-vocab")).toBe(true)
-  })
-})
-
-describe("normalizeStructuredCurriculum", () => {
-  it("keeps markdown and normalizes weeks", () => {
-    const result = normalizeStructuredCurriculum(
-      {
-        markdown: "# Plan\n\nHello",
-        weeks: [{ week: 1, theme: "생존", grammarFocus: ["be동사"], vocabDomains: ["인사"] }],
-      },
-      3,
+  it("applies reviewLimit as a hard cap on the review step", () => {
+    const session = buildPatternSession(
+      "2026-07-09",
+      budget,
+      { newPatternNums: [1], duePatternNums: [2, 3, 4, 5, 6] },
+      { reviewLimit: 2 },
     )
-    expect(result.content).toContain("# Plan")
-    expect(result.structured.weeks[0]?.theme).toBe("생존")
+    const reviewStep = session.steps[1]
+    if (reviewStep?.kind === "pattern-review") {
+      expect(reviewStep.patternIds).toEqual([2, 3])
+    }
   })
 
-  it("pads empty weeks for the full duration", () => {
-    const result = normalizeStructuredCurriculum({ markdown: "x" }, 1)
-    expect(result.structured.weeks.length).toBe(4)
+  it("always renders an empty review step when both queues are empty", () => {
+    const session = buildPatternSession("2026-07-09", budget, {
+      newPatternNums: [],
+      duePatternNums: [],
+    })
+    expect(session.steps).toHaveLength(1)
+    const only = session.steps[0]
+    if (only?.kind === "pattern-review") {
+      expect(only.patternIds).toEqual([])
+    }
+    expect(stepKinds(session)).toEqual(["pattern-review"])
+  })
+
+  it("adds a pattern-combine step after review when 3+ patterns are learned", () => {
+    const session = buildPatternSession("2026-07-09", budget, {
+      newPatternNums: [1],
+      duePatternNums: [2],
+      combinePatternNums: [3, 4, 5],
+    })
+    expect(stepKinds(session)).toEqual(["new-patterns", "pattern-review", "pattern-combine"])
+    const combine = session.steps[2]
+    if (combine?.kind === "pattern-combine") {
+      expect(combine.patternIds).toEqual([3, 4, 5])
+    }
+  })
+
+  it("skips the combine step when fewer than 3 patterns are learned", () => {
+    const session = buildPatternSession("2026-07-09", budget, {
+      newPatternNums: [1],
+      duePatternNums: [2],
+      combinePatternNums: [3, 4],
+    })
+    expect(stepKinds(session)).toEqual(["new-patterns", "pattern-review"])
+  })
+
+  it("caps the combine step at 3 patterns", () => {
+    const session = buildPatternSession("2026-07-09", budget, {
+      newPatternNums: [],
+      duePatternNums: [],
+      combinePatternNums: [1, 2, 3, 4, 5],
+    })
+    expect(stepKinds(session)).toEqual(["pattern-combine"])
+    const combine = session.steps[0]
+    if (combine?.kind === "pattern-combine") {
+      expect(combine.patternIds).toEqual([1, 2, 3])
+    }
+  })
+
+  it("filters invalid combine pattern numbers", () => {
+    const session = buildPatternSession("2026-07-09", budget, {
+      newPatternNums: [],
+      duePatternNums: [],
+      combinePatternNums: [0, -1, Number.NaN, 2, 3, 4],
+    })
+    expect(stepKinds(session)).toEqual(["pattern-combine"])
+    const combine = session.steps[0]
+    if (combine?.kind === "pattern-combine") {
+      expect(combine.patternIds).toEqual([2, 3, 4])
+    }
   })
 })
 
 describe("session progress helpers", () => {
+  function patternSession(): DailySession {
+    return buildPatternSession("2026-07-09", sessionBudgetFor(15), {
+      newPatternNums: [1, 2],
+      duePatternNums: [50],
+    })
+  }
+
   it("startSession flips status and stamps startedAt", () => {
-    const base = buildDegradedSession("2026-07-09", 1, 5)
-    const started = startSession(base)
+    const started = startSession(patternSession())
     expect(started.status).toBe("in-progress")
     expect(started.startedAt).toBeTruthy()
+    expect(started.currentStepIndex).toBe(0)
   })
 
-  it("advanceStep completes after the last step", () => {
-    const base = startSession(buildDegradedSession("2026-07-09", 1, 5))
-    const firstId = base.steps[0]?.id ?? "missing"
-    const secondId = base.steps[1]?.id ?? "missing"
-    const afterFirst = advanceStep(base, {
-      stepId: firstId,
-      seconds: 30,
-      meta: { reviewed: 3 },
-    })
-    expect(afterFirst.status).toBe("in-progress")
-    expect(afterFirst.currentStepIndex).toBe(1)
-
-    const done = advanceStep(afterFirst, {
-      stepId: secondId,
-      seconds: 60,
-      meta: { learned: 2 },
-    })
-    expect(done.status).toBe("done")
-    expect(done.completedAt).toBeTruthy()
-  })
-
-  it("buildDailyLogFromSession aggregates timers and meta", () => {
-    let session = startSession(buildDegradedSession("2026-07-09", 1, 5))
+  it("advanceStep completes after the last step and stamps completedAt", () => {
+    let session = startSession(patternSession())
     const firstId = session.steps[0]?.id ?? "missing"
     const secondId = session.steps[1]?.id ?? "missing"
     session = advanceStep(session, {
       stepId: firstId,
       seconds: 120,
-      meta: { reviewed: 4 },
+      meta: { patternsIntroduced: 2 },
+    })
+    expect(session.status).toBe("in-progress")
+    expect(session.currentStepIndex).toBe(1)
+
+    const done = advanceStep(session, {
+      stepId: secondId,
+      seconds: 60,
+      meta: { patternsReviewed: 1 },
+    })
+    expect(done.status).toBe("done")
+    expect(done.completedAt).toBeTruthy()
+  })
+
+  it("advanceStep replaces a duplicate step log instead of appending", () => {
+    let session = startSession(patternSession())
+    const firstId = session.steps[0]?.id ?? "missing"
+    session = advanceStep(session, {
+      stepId: firstId,
+      seconds: 30,
+      meta: { patternsIntroduced: 1 },
     })
     session = advanceStep(session, {
-      stepId: secondId,
+      stepId: firstId,
       seconds: 90,
-      meta: { learned: 3 },
+      meta: { patternsIntroduced: 2 },
     })
-    // Inject a speaking step log manually for aggregation coverage.
-    session = {
-      ...session,
-      steps: [
-        ...session.steps,
-        {
-          id: "shadowing-x",
-          kind: "shadowing",
-          sentences: [{ text: "Hi", translation: "안녕" }],
-        },
-      ],
-      stepLogs: [...session.stepLogs, { stepId: "shadowing-x", seconds: 180, score: 4 }],
-    }
-    const log = buildDailyLogFromSession(session, 5, "good day")
-    expect(log.date).toBe("2026-07-09")
-    expect(log.vocabReviewed).toBe(4)
-    expect(log.vocabNew).toBe(3)
-    expect(log.speakingMinutes).toBe(3) // 180s
-    expect(log.confidenceRating).toBe(5)
-    expect(log.pronunciationScore).toBe(4)
-    expect(log.notes).toBe("good day")
+    const logs = session.stepLogs.filter((l) => l.stepId === firstId)
+    expect(logs).toHaveLength(1)
+    expect(logs[0]?.meta?.patternsIntroduced).toBe(2)
   })
 })
 
-describe("needsVocabTopUp", () => {
-  const profile = {
-    targetLanguage: "영어",
-    nativeLanguage: "한국어",
-    currentLevel: "beginner" as const,
-    dailyMinutes: 60,
-    durationMonths: 3,
-    goal: "회화",
-    environment: "집",
-    interests: "영화",
-    createdAt: "2026-07-01T00:00:00.000Z",
-  }
+describe("buildDailyLogFromSession", () => {
+  it("aggregates pattern counters, time and scores from step logs", () => {
+    const budget = sessionBudgetFor(30)
+    let session = startSession(
+      buildPatternSession(
+        "2026-07-09",
+        budget,
+        { newPatternNums: [3, 4], duePatternNums: [9] },
+        { reviewLimit: 1 },
+      ),
+    )
+    const stepId = session.steps[0]?.id ?? "missing"
+    const reviewId = session.steps[1]?.id ?? "missing"
+    session = advanceStep(session, {
+      stepId,
+      seconds: 150,
+      score: 4,
+      meta: { patternsIntroduced: 2 },
+    })
+    session = advanceStep(session, {
+      stepId: reviewId,
+      seconds: 120,
+      score: 5,
+      meta: { patternsReviewed: 1 },
+    })
 
-  function word(id: string, box: number): VocabWord {
-    return {
-      id,
-      word: id,
-      meaning: id,
-      example: id,
-      rank: 1,
-      box,
-      nextReview: new Date().toISOString(),
-      correctStreak: 0,
-      lapses: 0,
-    }
-  }
-
-  it("requests top-up when fresh queue is below threshold", () => {
-    const threshold = vocabTopUpThreshold(profile)
-    const vocab = Array.from({ length: threshold - 1 }, (_, i) => word(`w${i}`, 0))
-    expect(needsVocabTopUp(vocab, profile)).toBe(true)
+    const log = buildDailyLogFromSession(session, 4, "패턴 집중 훈련")
+    expect(log.date).toBe("2026-07-09")
+    expect(log.patternsIntroduced).toBe(2)
+    expect(log.patternsReviewed).toBe(1)
+    expect(log.confidenceRating).toBe(4)
+    // Pattern step scores are accuracy ratios, not pronunciation — falls back
+    // to the confidence rating when no speaking-kind steps are logged.
+    expect(log.pronunciationScore).toBe(4)
+    expect(log.notes).toBe("패턴 집중 훈련")
   })
 
-  it("is satisfied when enough new words exist", () => {
-    const threshold = vocabTopUpThreshold(profile)
-    const vocab = Array.from({ length: threshold }, (_, i) => word(`w${i}`, 0))
-    expect(needsVocabTopUp(vocab, profile)).toBe(false)
+  it("keeps vocab timers zero when no legacy steps are logged", () => {
+    let session = startSession(
+      buildPatternSession("2026-07-09", sessionBudgetFor(15), {
+        newPatternNums: [1],
+        duePatternNums: [],
+      }),
+    )
+    const stepId = session.steps[0]?.id ?? "missing"
+    session = advanceStep(session, { stepId, seconds: 200, meta: { patternsIntroduced: 1 } })
+    const log = buildDailyLogFromSession(session, 3)
+    expect(log.speakingMinutes).toBe(0)
+    expect(log.listeningMinutes).toBe(0)
+    expect(log.vocabReviewed).toBe(0)
+    expect(log.vocabNew).toBe(0)
+  })
+
+  it("falls back to the confidence rating when no scores are present", () => {
+    const session = startSession({
+      date: "2026-07-09",
+      curriculumWeek: 0,
+      steps: [{ id: "pattern-review-0", kind: "pattern-review", patternIds: [] } as SessionStep],
+      status: "in-progress",
+      stepLogs: [],
+      currentStepIndex: 0,
+      degraded: false,
+    })
+    const log = buildDailyLogFromSession(session, 5)
+    expect(log.pronunciationScore).toBe(5)
+    expect(log.patternsReviewed).toBe(0)
+  })
+
+  it("counts legacy speaking/listening seconds from shadowing + listening steps", () => {
+    const session: DailySession = {
+      date: "2026-07-09",
+      curriculumWeek: 0,
+      steps: [
+        { id: "shadowing-0", kind: "shadowing", sentences: [{ text: "Hi", translation: "안녕" }] },
+        { id: "listening-1", kind: "listening", source: "tts-dictation", text: "Hello" },
+      ],
+      status: "in-progress",
+      stepLogs: [
+        { stepId: "shadowing-0", seconds: 180, score: 4 },
+        { stepId: "listening-1", seconds: 120 },
+      ],
+      currentStepIndex: 0,
+      degraded: true,
+    }
+    const log = buildDailyLogFromSession(session, 4)
+    expect(log.speakingMinutes).toBe(3)
+    expect(log.listeningMinutes).toBe(2)
+    expect(log.pronunciationScore).toBe(4)
+  })
+})
+
+describe("todaySessionKey", () => {
+  it("formats the date with the local date key", () => {
+    expect(todaySessionKey(new Date(2026, 6, 9, 14, 30, 0))).toBe("2026-07-09")
   })
 })

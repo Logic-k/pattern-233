@@ -1,16 +1,9 @@
-import { type ReactNode, useMemo, useRef, useState } from "react"
-import { evaluatePronunciation, type RecordingHandle, startRecording } from "../../lib/audio"
-import {
-  type BankToken,
-  buildWordBank,
-  charDiff,
-  checkWordBank,
-  diffAccuracy,
-  type MatchPair,
-  shuffleWith,
-} from "../../lib/exercise"
-import { playCorrect, playTap, playWrong } from "../../lib/sfx"
-import type { ChatMessage, GrammarPattern, QuizQuestion, VocabWord } from "../../types"
+import { type ReactNode, useMemo, useState } from "react"
+import type { Pattern } from "../../data/patterns"
+import { type BankToken, buildWordBank, checkWordBank } from "../../lib/exercise"
+import { splitPatternExample } from "../../lib/patternHighlight"
+import { playTap } from "../../lib/sfx"
+import type { QuizQuestion } from "../../types"
 import {
   consoleText,
   FeedbackSheet,
@@ -133,328 +126,6 @@ export function WordBankCard({
   )
 }
 
-// --- Match pairs -------------------------------------------------------------
-
-export function MatchPairsCard({
-  pairs,
-  onPairResult,
-  onResult,
-  tts,
-}: {
-  pairs: MatchPair[]
-  onPairResult: (wordId: string, firstTry: boolean) => void
-  onResult: (firstTry: boolean) => void
-  tts: TtsHandle
-}) {
-  const rightSide = useMemo(() => shuffleWith(pairs), [pairs])
-  const [selectedLeft, setSelectedLeft] = useState<string | null>(null)
-  const [selectedRight, setSelectedRight] = useState<string | null>(null)
-  const [matched, setMatched] = useState<Set<string>>(new Set())
-  const [missed, setMissed] = useState<Set<string>>(new Set())
-  const [shaking, setShaking] = useState<string | null>(null)
-  const done = matched.size === pairs.length
-
-  function judge(leftId: string, rightId: string) {
-    if (leftId === rightId) {
-      playCorrect()
-      onPairResult(leftId, !missed.has(leftId))
-      setMatched((m) => new Set([...m, leftId]))
-    } else {
-      playWrong()
-      setMissed((m) => new Set([...m, leftId]))
-      setShaking(`${leftId}:${rightId}`)
-      window.setTimeout(() => setShaking(null), 450)
-    }
-    setSelectedLeft(null)
-    setSelectedRight(null)
-  }
-
-  function tapLeft(pair: MatchPair) {
-    if (matched.has(pair.id)) return
-    playTap()
-    void tts.play(pair.left)
-    if (selectedRight) judge(pair.id, selectedRight)
-    else setSelectedLeft(pair.id)
-  }
-
-  function tapRight(pair: MatchPair) {
-    if (matched.has(pair.id)) return
-    playTap()
-    if (selectedLeft) judge(selectedLeft, pair.id)
-    else setSelectedRight(pair.id)
-  }
-
-  function chipClass(id: string, side: "l" | "r", selected: boolean) {
-    const parts = ["game-chip", "match"]
-    if (matched.has(id)) parts.push("matched")
-    if (selected) parts.push("selected")
-    if (
-      shaking &&
-      ((side === "l" && shaking.startsWith(id)) || (side === "r" && shaking.endsWith(id)))
-    )
-      parts.push("shake")
-    return parts.join(" ")
-  }
-
-  return (
-    <ExerciseShell instruction="단어와 뜻을 짝지어 보세요">
-      <div className="game-match-grid">
-        <div className="game-match-col">
-          {pairs.map((p) => (
-            <button
-              type="button"
-              key={`l-${p.id}`}
-              className={chipClass(p.id, "l", selectedLeft === p.id)}
-              onClick={() => tapLeft(p)}
-              disabled={matched.has(p.id)}
-            >
-              {p.left}
-            </button>
-          ))}
-        </div>
-        <div className="game-match-col">
-          {rightSide.map((p) => (
-            <button
-              type="button"
-              key={`r-${p.id}`}
-              className={chipClass(p.id, "r", selectedRight === p.id)}
-              onClick={() => tapRight(p)}
-              disabled={matched.has(p.id)}
-            >
-              {p.right}
-            </button>
-          ))}
-        </div>
-      </div>
-      {done && (
-        <FeedbackSheet
-          status="correct"
-          title={
-            missed.size === 0
-              ? "완벽하게 다 맞췄어요!"
-              : `짝맞추기 완료! (${pairs.length - missed.size}/${pairs.length} 한 번에)`
-          }
-          onAction={() => onResult(missed.size === 0)}
-        />
-      )}
-    </ExerciseShell>
-  )
-}
-
-// --- Listen & type -----------------------------------------------------------
-
-export function ListenTypeCard({
-  text,
-  tts,
-  onResult,
-}: {
-  text: string
-  tts: TtsHandle
-  onResult: (firstTry: boolean) => void
-}) {
-  const [attempt, setAttempt] = useState("")
-  const [verdict, setVerdict] = useState<"correct" | "wrong" | null>(null)
-  useAutoSpeak(tts, text, true)
-
-  function check() {
-    const ok = diffAccuracy(text, attempt) >= 0.85
-    setVerdict(ok ? "correct" : "wrong")
-  }
-
-  const segments = verdict ? charDiff(text, attempt) : []
-
-  return (
-    <ExerciseShell
-      instruction="잘 듣고 들리는 대로 입력하세요"
-      footer={
-        !verdict && (
-          <button
-            type="button"
-            className="game-btn primary"
-            disabled={!attempt.trim()}
-            onClick={check}
-          >
-            확인
-          </button>
-        )
-      }
-    >
-      <div className="game-speaker-row">
-        <SpeakerButton tts={tts} text={text} />
-        <SpeakerButton tts={tts} text={text} slow />
-      </div>
-      <textarea
-        className="game-type-input"
-        rows={3}
-        value={attempt}
-        onChange={(e) => setAttempt(e.target.value)}
-        placeholder="들리는 대로 입력..."
-      />
-      {verdict && (
-        <FeedbackSheet
-          status={verdict}
-          title={verdict === "correct" ? praiseText() : consoleText()}
-          onAction={() => onResult(verdict === "correct")}
-        >
-          <p className="game-diff">
-            {segments.map((s, i) => (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: segments are positional
-                key={i}
-                className={s.match ? "diff-hit" : "diff-miss"}
-              >
-                {s.text}
-              </span>
-            ))}
-          </p>
-        </FeedbackSheet>
-      )}
-    </ExerciseShell>
-  )
-}
-
-// --- Speak (shadowing) ---------------------------------------------------------
-
-export function SpeakCard({
-  text,
-  translation,
-  tts,
-  sttEnabled,
-  openaiKey,
-  onResult,
-}: {
-  text: string
-  translation: string
-  tts: TtsHandle
-  sttEnabled: boolean
-  openaiKey: string
-  onResult: (firstTry: boolean) => void
-}) {
-  const [recording, setRecording] = useState(false)
-  const [analyzing, setAnalyzing] = useState(false)
-  const [verdict, setVerdict] = useState<{
-    status: "correct" | "wrong"
-    detail?: string
-  } | null>(null)
-  const recorderRef = useRef<RecordingHandle | null>(null)
-  useAutoSpeak(tts, text, true)
-
-  const sttAvailable = sttEnabled && !!openaiKey && !!window.api?.stt
-
-  async function toggleRecord() {
-    if (recording && recorderRef.current) {
-      setRecording(false)
-      setAnalyzing(true)
-      try {
-        const blob = await recorderRef.current.stop()
-        recorderRef.current = null
-        const result = await evaluatePronunciation({
-          expected: text,
-          apiKey: openaiKey,
-          audioBlob: blob,
-          language: tts.lang,
-        })
-        const pass = result.score >= 3
-        setVerdict({
-          status: pass ? "correct" : "wrong",
-          detail:
-            `발음 점수 ${result.score}/5` +
-            (result.transcript ? ` · 인식: “${result.transcript}”` : "") +
-            (result.tip ? ` · ${result.tip}` : ""),
-        })
-      } catch {
-        // Recording/STT failed — never block the learner on infrastructure.
-        setVerdict({ status: "correct", detail: "채점을 건너뛰었어요. 잘 따라 말했다면 계속!" })
-      } finally {
-        setAnalyzing(false)
-      }
-      return
-    }
-    try {
-      recorderRef.current = await startRecording()
-      setRecording(true)
-    } catch {
-      setVerdict({ status: "correct", detail: "마이크를 쓸 수 없어요. 소리 내어 따라 말해보세요!" })
-    }
-  }
-
-  return (
-    <ExerciseShell
-      instruction="문장을 듣고 소리 내어 따라 말하세요"
-      footer={
-        !verdict &&
-        (sttAvailable ? (
-          <button
-            type="button"
-            className={recording ? "game-btn danger" : "game-btn primary"}
-            onClick={() => void toggleRecord()}
-            disabled={analyzing}
-          >
-            {analyzing ? "채점 중..." : recording ? "⏹ 말하기 끝" : "🎤 말하기"}
-          </button>
-        ) : (
-          <button type="button" className="game-btn primary" onClick={() => onResult(true)}>
-            따라 말했어요 ✓
-          </button>
-        ))
-      }
-    >
-      <div className="game-sentence-card">
-        <div className="game-prompt-row">
-          <SpeakerButton tts={tts} text={text} size="small" />
-          <p className="game-sentence">{text}</p>
-        </div>
-        <p className="game-translation">{translation}</p>
-        <SpeakerButton tts={tts} text={text} slow size="small" />
-      </div>
-      {verdict && (
-        <FeedbackSheet
-          status={verdict.status}
-          title={verdict.status === "correct" ? praiseText() : "한 번 더 연습해봐요"}
-          detail={verdict.detail}
-          onAction={() => onResult(verdict.status === "correct")}
-        />
-      )}
-    </ExerciseShell>
-  )
-}
-
-// --- Vocab intro ---------------------------------------------------------------
-
-export function VocabIntroCard({
-  word,
-  tts,
-  onResult,
-}: {
-  word: VocabWord
-  tts: TtsHandle
-  onResult: (firstTry: boolean) => void
-}) {
-  useAutoSpeak(tts, word.word, true)
-  return (
-    <ExerciseShell
-      instruction="새로운 단어예요"
-      footer={
-        <button type="button" className="game-btn primary" onClick={() => onResult(true)}>
-          알겠어요!
-        </button>
-      }
-    >
-      <div className="game-vocab-card">
-        <div className="game-prompt-row">
-          <SpeakerButton tts={tts} text={word.word} size="small" />
-          <span className="game-vocab-word">{word.word}</span>
-        </div>
-        <p className="game-vocab-meaning">{word.meaning}</p>
-        <div className="game-prompt-row example">
-          <SpeakerButton tts={tts} text={word.example.split("(")[0] ?? word.example} size="small" />
-          <p className="game-vocab-example">{word.example}</p>
-        </div>
-      </div>
-    </ExerciseShell>
-  )
-}
-
 // --- Quiz (multiple choice / fill blank) ----------------------------------------
 
 export function QuizCard({
@@ -540,20 +211,20 @@ export function QuizCard({
   )
 }
 
-// --- Grammar intro ---------------------------------------------------------------
+// --- Pattern intro (v6 curriculum) ------------------------------------------------
 
-export function GrammarIntroCard({
+export function PatternIntroCard({
   pattern,
   tts,
   onResult,
 }: {
-  pattern: GrammarPattern
+  pattern: Pattern
   tts: TtsHandle
   onResult: (firstTry: boolean) => void
 }) {
   return (
     <ExerciseShell
-      instruction="오늘의 문법 패턴"
+      instruction="오늘의 패턴 · 제목을 세 번 소리 내어 읽어 보세요"
       footer={
         <button type="button" className="game-btn primary" onClick={() => onResult(true)}>
           알겠어요!
@@ -561,127 +232,382 @@ export function GrammarIntroCard({
       }
     >
       <div className="game-vocab-card">
-        <span className="game-vocab-word small">{pattern.title}</span>
-        <p className="game-vocab-meaning">{pattern.explanation}</p>
-        {pattern.examples.map((ex) => (
-          <div className="game-prompt-row example" key={ex}>
-            <SpeakerButton tts={tts} text={ex} size="small" />
-            <p className="game-vocab-example">{ex}</p>
-          </div>
-        ))}
+        <div className="game-prompt-row">
+          <SpeakerButton tts={tts} text={pattern.title} size="small" />
+          <span className="game-vocab-word small">{pattern.title}</span>
+        </div>
+        <p className="game-vocab-meaning">{pattern.meaning}</p>
+        <div className="game-pattern-examples">
+          {pattern.examples.map((ex) => {
+            const split = splitPatternExample(pattern.title, ex.en)
+            return (
+              <div className="game-pattern-example" key={ex.en}>
+                <div className="game-prompt-row example">
+                  <SpeakerButton tts={tts} text={ex.en} size="small" />
+                  <p className="game-vocab-example">
+                    {split ? (
+                      <>
+                        <span className="game-pattern-core">{split.core}</span>
+                        <span className="game-pattern-var">{split.change}</span>
+                      </>
+                    ) : (
+                      ex.en
+                    )}
+                  </p>
+                </div>
+                <p className="game-pattern-ko">{ex.ko}</p>
+              </div>
+            )
+          })}
+        </div>
       </div>
     </ExerciseShell>
   )
 }
 
-// --- Speaking mission (coach chat) -------------------------------------------------
+// --- Pattern speak-aloud (production: listen, repeat, self-rate) --------------------
 
-export function MissionChatCard({
-  mission,
-  targetWords,
-  onSendSpeaking,
+/**
+ * Speak-aloud card: shows a random example with its Korean meaning hidden
+ * behind a toggle. Auto-plays the sentence once on mount, then the learner
+ * says it aloud and self-rates (no STT in the app, so self-report is the
+ * honest graded signal). Production-kind: rewards XP without polluting the
+ * judged-accuracy stats.
+ */
+export function PatternSpeakCard({
+  pattern,
+  sentence,
+  translation,
+  tts,
   onResult,
 }: {
-  mission: string
-  targetWords: string[]
-  onSendSpeaking: (
-    messages: { role: "user" | "assistant"; content: string }[],
-    mission: string,
-    targetWords: string[],
-  ) => Promise<string>
+  pattern: Pattern
+  sentence: string
+  translation: string
+  tts: TtsHandle
   onResult: (firstTry: boolean) => void
 }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [draft, setDraft] = useState("")
-  const [sending, setSending] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  useAutoSpeak(tts, sentence, true)
 
-  async function send() {
-    if (!draft.trim() || sending) return
-    const userMsg: ChatMessage = {
-      role: "user",
-      content: draft.trim(),
-      createdAt: new Date().toISOString(),
-    }
-    const next = [...messages, userMsg]
-    setMessages(next)
-    setDraft("")
-    setSending(true)
-    try {
-      const reply = await onSendSpeaking(
-        next.map((m) => ({ role: m.role, content: m.content })),
-        mission,
-        targetWords,
-      )
-      setMessages((m) => [
-        ...m,
-        { role: "assistant", content: reply, createdAt: new Date().toISOString() },
-      ])
-      setFailed(false)
-    } catch {
-      setFailed(true)
-    } finally {
-      setSending(false)
-    }
+  return (
+    <ExerciseShell
+      instruction="예문을 듣고 소리 내어 말해 보세요"
+      footer={
+        <div className="game-speak-actions">
+          <button type="button" className="game-btn" onClick={() => onResult(false)}>
+            다시 연습할게요
+          </button>
+          <button type="button" className="game-btn primary" onClick={() => onResult(true)}>
+            잘 말했어요
+          </button>
+        </div>
+      }
+    >
+      <div className="game-vocab-card">
+        <div className="game-prompt-row">
+          <SpeakerButton tts={tts} text={pattern.title} size="small" />
+          <span className="game-vocab-word small">{pattern.title}</span>
+        </div>
+        <p className="game-vocab-meaning">{pattern.meaning}</p>
+        <div className="game-prompt-row example">
+          <SpeakerButton tts={tts} text={sentence} size="small" />
+          <p className="game-sentence">{sentence}</p>
+        </div>
+        {revealed ? (
+          <>
+            <p className="game-pattern-ko">{translation}</p>
+            <button
+              type="button"
+              className="game-btn tight"
+              onClick={() => {
+                playTap()
+                setRevealed(false)
+              }}
+            >
+              뜻 가리기
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="game-btn tight"
+            onClick={() => {
+              playTap()
+              setRevealed(true)
+            }}
+          >
+            👁️ 뜻 보기
+          </button>
+        )}
+      </div>
+    </ExerciseShell>
+  )
+}
+
+// --- Pattern create (production: write your own sentences) ----------------------------
+
+export function PatternCreateCard({
+  pattern,
+  model,
+  tts,
+  onResult,
+}: {
+  pattern: Pattern
+  model: string
+  tts: TtsHandle
+  onResult: (firstTry: boolean) => void
+}) {
+  const [first, setFirst] = useState("")
+  const [second, setSecond] = useState("")
+  const [checked, setChecked] = useState(false)
+
+  // MD method: "내 상황에 맞는 문장 두 개를 직접 만듭니다" — two genuine
+  // (multi-word) sentences, not one.
+  const tokenCount = (t: string) => t.trim().split(/\s+/).filter(Boolean).length
+  const validFirst = tokenCount(first) >= 2
+  const validSecond = tokenCount(second) >= 2
+
+  return (
+    <ExerciseShell
+      instruction="이 패턴으로 내 상황에 맞는 문장 두 개를 만들어 보세요"
+      footer={
+        !checked && (
+          <button
+            type="button"
+            className="game-btn primary"
+            disabled={!first.trim() || !second.trim()}
+            onClick={() => setChecked(true)}
+          >
+            확인
+          </button>
+        )
+      }
+    >
+      <div className="game-vocab-card">
+        <div className="game-prompt-row">
+          <SpeakerButton tts={tts} text={pattern.title} size="small" />
+          <span className="game-vocab-word small">{pattern.title}</span>
+        </div>
+        <p className="game-vocab-meaning">{pattern.meaning}</p>
+      </div>
+      <div className="game-create-two">
+        <div className="game-create-field">
+          <label className="game-create-label" htmlFor="create-first">
+            문장 1
+          </label>
+          <textarea
+            id="create-first"
+            className="game-create-input"
+            value={first}
+            onChange={(e) => setFirst(e.target.value)}
+            placeholder={`${pattern.title} 계속해서 완성해 보세요`}
+            rows={2}
+          />
+        </div>
+        <div className="game-create-field">
+          <label className="game-create-label" htmlFor="create-second">
+            문장 2
+          </label>
+          <textarea
+            id="create-second"
+            className="game-create-input"
+            value={second}
+            onChange={(e) => setSecond(e.target.value)}
+            placeholder="또 다른 내 상황으로 한 문장 더"
+            rows={2}
+          />
+        </div>
+      </div>
+      {(first.trim() || second.trim()) && !checked && (
+        <div className="game-speaker-row">
+          <button
+            type="button"
+            className="game-btn"
+            onClick={() => {
+              playTap()
+              void tts.play(
+                [first, second]
+                  .filter((t) => t.trim())
+                  .map((t) => t.trim())
+                  .join(" "),
+              )
+            }}
+          >
+            🔊 내 문장 듣기
+          </button>
+        </div>
+      )}
+      {checked && (
+        <FeedbackSheet
+          status={validFirst && validSecond ? "correct" : "wrong"}
+          title={
+            validFirst && validSecond ? praiseText() : "두 문장 모두 2단어 이상으로 완성해 보세요"
+          }
+          detail={`모범 예문: ${model}`}
+          onAction={() => onResult(validFirst && validSecond)}
+        />
+      )}
+    </ExerciseShell>
+  )
+}
+
+// --- Pattern dialogue combine (production: string learned patterns together) ----------
+
+const SPEAKER_LABEL: Record<"A" | "B", string> = { A: "나", B: "상대" }
+
+/**
+ * One turn of the combined mini-dialogue: the learner rebuilds a sentence that
+ * uses a *different* learned pattern, in the middle of a conversation. The
+ * speaker bubble ("나"/"상대") and the pattern chip show which frame to apply;
+ * the word bank (with distractor chips from the other turns) is assembled
+ * exactly like a normal word-bank card. Judged-kind: feeds accuracy/XP.
+ */
+export function PatternDialogueCard({
+  speaker,
+  patternNum,
+  patternTitle,
+  sentence,
+  translation,
+  distractors,
+  tts,
+  onResult,
+}: {
+  speaker: "A" | "B"
+  patternNum: number
+  patternTitle: string
+  sentence: string
+  translation: string
+  distractors: string[]
+  tts: TtsHandle
+  onResult: (firstTry: boolean) => void
+}) {
+  const exercise = useMemo(() => buildWordBank(sentence, distractors), [sentence, distractors])
+  const [chosen, setChosen] = useState<BankToken[]>([])
+  const [verdict, setVerdict] = useState<"correct" | "wrong" | null>(null)
+
+  const remaining = exercise.bank.filter((t) => !chosen.some((c) => c.id === t.id))
+
+  function pick(token: BankToken) {
+    playTap()
+    void tts.play(token.text)
+    setChosen((c) => [...c, token])
+  }
+
+  function unpick(token: BankToken) {
+    playTap()
+    setChosen((c) => c.filter((t) => t.id !== token.id))
+  }
+
+  function check() {
+    const ok = checkWordBank(
+      exercise,
+      chosen.map((t) => t.text),
+    )
+    setVerdict(ok ? "correct" : "wrong")
+    if (ok) void tts.play(sentence)
   }
 
   return (
     <ExerciseShell
-      instruction="오늘의 말하기 미션"
+      instruction="대화 흐름에 맞게 배운 패턴으로 문장을 조립하세요"
       footer={
-        <button
-          type="button"
-          className="game-btn primary"
-          onClick={() => onResult(messages.length > 0)}
-        >
-          {messages.length > 0 ? "미션 완료!" : "건너뛰기"}
+        !verdict && (
+          <button
+            type="button"
+            className="game-btn primary"
+            disabled={chosen.length === 0}
+            onClick={check}
+          >
+            확인
+          </button>
+        )
+      }
+    >
+      <div className="game-dialogue-turn">
+        <span className="game-speaker-bubble">{SPEAKER_LABEL[speaker]}</span>
+        <div className="game-dialogue-body">
+          <span className="game-pattern-chip">
+            패턴 {patternNum} · {patternTitle}
+          </span>
+          <div className="game-prompt-row">
+            <SpeakerButton tts={tts} text={sentence} size="small" />
+            <p className="game-translation">{translation}</p>
+          </div>
+        </div>
+      </div>
+      <div className="game-answer-line">
+        {chosen.length === 0 && <span className="game-answer-placeholder">단어를 탭하세요</span>}
+        {chosen.map((t) => (
+          <button type="button" key={t.id} className="game-chip chosen" onClick={() => unpick(t)}>
+            {t.text}
+          </button>
+        ))}
+      </div>
+      <div className="game-bank">
+        {remaining.map((t) => (
+          <button type="button" key={t.id} className="game-chip" onClick={() => pick(t)}>
+            {t.text}
+          </button>
+        ))}
+      </div>
+      {verdict && (
+        <FeedbackSheet
+          status={verdict}
+          title={verdict === "correct" ? praiseText() : consoleText()}
+          detail={verdict === "wrong" ? sentence : undefined}
+          onAction={() => onResult(verdict === "correct")}
+        />
+      )}
+    </ExerciseShell>
+  )
+}
+
+/**
+ * Recap card after all turns: the finished dialogue as a script to read aloud
+ * (each turn with its pattern chip and TTS). Intro-kind — rewards XP but is
+ * not judged, so it never pollutes the accuracy stats.
+ */
+export function PatternDialogueRecapCard({
+  turns,
+  tts,
+  onResult,
+}: {
+  turns: {
+    speaker: "A" | "B"
+    patternNum: number
+    patternTitle: string
+    sentence: string
+    translation: string
+  }[]
+  tts: TtsHandle
+  onResult: (firstTry: boolean) => void
+}) {
+  return (
+    <ExerciseShell
+      instruction="완성된 대화를 소리 내어 읽어 보세요"
+      footer={
+        <button type="button" className="game-btn primary" onClick={() => onResult(true)}>
+          대화 완성!
         </button>
       }
     >
-      <div className="game-mission-card">
-        <p className="game-sentence">{mission}</p>
-        {targetWords.length > 0 && (
-          <div className="game-target-words">
-            {targetWords.map((w) => (
-              <span key={w} className="game-chip static">
-                {w}
+      <div className="game-dialogue-script">
+        {turns.map((turn) => (
+          <div className="game-dialogue-line" key={turn.sentence}>
+            <span className="game-speaker-bubble">{SPEAKER_LABEL[turn.speaker]}</span>
+            <div className="game-dialogue-body">
+              <span className="game-pattern-chip">
+                패턴 {turn.patternNum} · {turn.patternTitle}
               </span>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="chat-window session-chat game">
-        {messages.length === 0 && (
-          <p className="empty-hint">목표 언어로 먼저 말을 걸어보세요. 코치가 이어갑니다.</p>
-        )}
-        {messages.map((msg, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: timestamps can collide
-          <div key={`${msg.createdAt}-${i}`} className={`chat-bubble ${msg.role}`}>
-            {msg.content}
+              <div className="game-prompt-row">
+                <SpeakerButton tts={tts} text={turn.sentence} size="small" />
+                <p className="game-sentence">{turn.sentence}</p>
+              </div>
+              <p className="game-pattern-ko">{turn.translation}</p>
+            </div>
           </div>
         ))}
-        {sending && <div className="chat-bubble assistant">코치가 답변 중...</div>}
-        {failed && (
-          <p className="empty-hint">전송에 실패했어요. 다시 시도하거나 미션을 마쳐도 좋아요.</p>
-        )}
-      </div>
-      <div className="chat-input game">
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="목표 언어로 입력..."
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void send()
-          }}
-        />
-        <button
-          type="button"
-          className="game-btn primary tight"
-          onClick={() => void send()}
-          disabled={sending}
-        >
-          전송
-        </button>
       </div>
     </ExerciseShell>
   )

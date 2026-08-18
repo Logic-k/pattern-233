@@ -115,4 +115,46 @@ describe("migrate", () => {
     expect(result.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(result.immersionPlan).toBeNull()
   })
+
+  it("adds empty patternStates when migrating v5 → v6", () => {
+    const profile = {
+      targetLanguage: "영어",
+      nativeLanguage: "한국어",
+      currentLevel: "beginner" as const,
+      dailyMinutes: 30,
+      durationMonths: 3,
+      goal: "회화",
+      environment: "집",
+      interests: "영화",
+      createdAt: "2026-07-01T00:00:00.000Z",
+    }
+    const sessions = {
+      "2026-07-09": {
+        date: "2026-07-09",
+        curriculumWeek: 1,
+        steps: [],
+        status: "ready" as const,
+        stepLogs: [],
+        currentStepIndex: 0,
+      },
+    }
+    const audio = { ttsProvider: "openai" as const, sttEnabled: false }
+    // v5 store: patternStates absent, dailyLogs absent the new pattern counters.
+    const result = migrate({ schemaVersion: 5, provider: "gemini", profile, sessions, audio })
+    expect(result.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
+    expect(result.patternStates).toEqual({})
+    // Parallel fields preserved losslessly.
+    expect(result.provider).toBe("gemini")
+    expect(result.profile).toEqual(profile)
+    expect(result.sessions).toEqual(sessions)
+    expect(result.audio).toEqual(audio)
+  })
+
+  it("preserves existing patternStates on v6", () => {
+    const patternStates = {
+      1: { box: 2, nextReview: "x", correctStreak: 1, lapses: 0, introducedAt: "y" },
+    }
+    const result = migrate({ schemaVersion: 6, patternStates })
+    expect(result.patternStates).toEqual(patternStates)
+  })
 })

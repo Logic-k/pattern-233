@@ -1440,6 +1440,79 @@ label {
   padding: 12px 0;
 }
 
+/* --- pattern dialogue combine --- */
+
+.game-dialogue-turn {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--bg-elevated);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.game-speaker-bubble {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  background: var(--info);
+  box-shadow: 0 4px 0 var(--info-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.game-dialogue-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.game-pattern-chip {
+  align-self: flex-start;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--info-strong);
+  background: var(--bg);
+  border: 1.5px solid var(--info);
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.game-dialogue-script {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.game-dialogue-line {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--bg-elevated);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.game-dialogue-line .game-sentence {
+  font-size: 17px;
+}
+
+.game-dialogue-line .game-pattern-ko {
+  margin: 0;
+}
+
 /* --- typing inputs --- */
 
 .game-type-input {
@@ -1461,6 +1534,68 @@ label {
 
 .game-type-input.single {
   font-size: 18px;
+}
+
+/* free-form production textarea (pattern-create) */
+.game-create-input {
+  width: 100%;
+  min-height: 96px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  font-size: 17px;
+  font-family: inherit;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.game-create-input:focus {
+  outline: none;
+  border-color: var(--info);
+}
+
+/* two-sentence production card (pattern-create) */
+.game-create-two {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.game-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.game-create-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+/* changing-part marking on the pattern intro card (MD method) */
+.game-pattern-core {
+  font-weight: 800;
+  color: var(--text);
+}
+
+.game-pattern-var {
+  font-weight: 700;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  border-radius: 6px;
+  padding: 0 4px;
+}
+
+/* speak-aloud card actions */
+.game-speak-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
 }
 
 /* --- quiz options --- */

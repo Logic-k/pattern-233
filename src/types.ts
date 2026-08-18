@@ -59,6 +59,20 @@ export interface VocabWord {
   lapses: number
 }
 
+/**
+ * Per-pattern Leitner state for the 233-pattern curriculum, keyed by pattern
+ * number (1..233). Mirrors VocabWord's SRS model: box 0 = never introduced,
+ * box 1..2 = learning, box 3+ = mastered.
+ */
+export interface PatternStudyState {
+  box: number
+  nextReview: string
+  correctStreak: number
+  lapses: number
+  introducedAt: string
+  lastReviewed?: string
+}
+
 export interface DailyLog {
   date: string
   speakingMinutes: number
@@ -68,6 +82,10 @@ export interface DailyLog {
   pronunciationScore: number
   confidenceRating: number
   notes: string
+  /** Patterns introduced in the session (new-patterns step). Absent in pre-v6 logs. */
+  patternsIntroduced?: number
+  /** Patterns reviewed in the session (pattern-review step). Absent in pre-v6 logs. */
+  patternsReviewed?: number
 }
 
 export interface ChatMessage {
@@ -101,6 +119,18 @@ export interface ImmersionPlan {
   slots: ImmersionSlot[]
   /** Mission checkbox state keyed by slot id. */
   completed: Record<string, boolean>
+}
+export interface ContentItem {
+  id: string
+  type: "youtube" | "podcast" | "article"
+  title: string
+  url: string
+  thumbnail?: string
+  description?: string
+  source: string
+  level: "beginner" | "intermediate" | "advanced"
+  mission: string
+  status: "new" | "done" | "skipped"
 }
 
 export type QuizType = "multiple-choice" | "fill-blank"
@@ -149,6 +179,10 @@ export type SessionStep =
       mission: string
       targetWords: string[]
     }
+  | { id: string; kind: "new-patterns"; patternIds: number[] }
+  | { id: string; kind: "pattern-review"; patternIds: number[] }
+  /** Mini-dialogue that combines 3 learned patterns into one conversation. */
+  | { id: string; kind: "pattern-combine"; patternIds: number[] }
 
 export interface StepLog {
   stepId: string
@@ -158,10 +192,16 @@ export interface StepLog {
   meta?: {
     reviewed?: number
     learned?: number
-    /** Game exercises answered in this step. */
+    /** Patterns introduced in a new-patterns step. */
+    patternsIntroduced?: number
+    /** Patterns reviewed in a pattern-review step. */
+    patternsReviewed?: number
+    /** Game exercises answered in this step (judged only, intros excluded). */
     exercises?: number
     /** Exercises answered correctly on the first try. */
     firstTry?: number
+    /** Actual XP earned in the step (intro XP + combo bonuses included). */
+    xp?: number
   }
 }
 
@@ -244,11 +284,17 @@ export interface AppData {
   /** Date-keyed session history (local YYYY-MM-DD). */
   sessions: Record<string, DailySession>
   automationLog: AutomationLogEntry[]
+  contentQueue: ContentItem[]
+  youtubeApiKey?: string
+
+  /** Per-pattern SRS state keyed by pattern number (1..233). v6+. */
+  patternStates: Record<number, PatternStudyState>
+
   audio: AudioSettings
 }
 
 /** Phase 2.1 adds structured immersionPlan on top of audio (v4). */
-export const CURRENT_SCHEMA_VERSION = 5
+export const CURRENT_SCHEMA_VERSION = 6
 
 export const DEFAULT_APP_DATA: AppData = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -270,6 +316,8 @@ export const DEFAULT_APP_DATA: AppData = {
   progressReport: null,
   sessions: {},
   automationLog: [],
+  contentQueue: [],
+  patternStates: {},
   audio: { ...DEFAULT_AUDIO_SETTINGS },
 }
 
